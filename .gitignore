@@ -6,3 +6,4 @@ node_modules/
 
 # shape-transfer outputs (tools/face/transfer.mjs); copy a good one over assets/bodies/<id>/<tier>.glb by hand
 tools/face/out/
+tools/props/wished/

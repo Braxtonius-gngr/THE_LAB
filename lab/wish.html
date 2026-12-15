@@ -36,7 +36,7 @@
   <canvas id="wishCanvas" aria-label="A small 3D room with a round table where wished-for things appear"></canvas>
 
   <div class="top">
-    <div class="title">Wish Room<small>Prototype: say what you wish for</small></div>
+    <div class="title">Wish Room<small>Prototype: say what you wish for</small><small id="meshyState">checking Meshy…</small></div>
     <div class="status" id="wishStatus" role="status" aria-live="polite"></div>
   </div>
 
@@ -52,6 +52,7 @@
       <button class="chip" type="button" data-wish="a plant">🪴 plant</button>
       <button class="chip" type="button" data-wish="a cookie">🍪 cookie</button>
     </div>
+    <div class="chips" id="barChips" aria-label="Wish the bar's props" hidden></div>
     <form class="bar" id="wishForm" autocomplete="off">
       <label for="wishInput" class="visually-hidden" style="position:absolute;left:-9999px">Your wish</label>
       <input id="wishInput" type="text" enterkeyhint="go" placeholder="I wish I had…" maxlength="120" />
@@ -66,6 +67,8 @@
 
   <script type="module">
     import { grantWish, clearWishes, STAGES } from './wish.mjs';
+    import { checkMeshy } from './wish-meshy.mjs';
+    import { BAR_PROPS, MUST_HAVE } from './bar-props.mjs';
 
     const form = document.getElementById('wishForm');
     const input = document.getElementById('wishInput');
@@ -73,9 +76,9 @@
     const mic = document.getElementById('wishMic');
     let hideTimer = 0;
 
-    function showStage(i, wish, emoji) {
+    function showStage(i, wish, emoji, msg) {
       clearTimeout(hideTimer);
-      status.textContent = `${emoji} ${STAGES[i]}${i < 4 ? '…' : ''}`;
+      status.textContent = msg ? `${emoji} ${msg}` : `${emoji} ${STAGES[i]}${i < 4 ? '…' : ''}`;
       status.classList.add('on');
       if (i === 4) hideTimer = setTimeout(() => status.classList.remove('on'), 1800);
     }
@@ -110,6 +113,19 @@
         rec.start();
       });
     }
+
+    // Meshy: is it connected, and the bar's props as one-tap wishes (each is a real Meshy generation)
+    const meshyState = document.getElementById('meshyState'), barChips = document.getElementById('barChips');
+    checkMeshy().then(m => {
+      meshyState.textContent = m.connected ? `Meshy connected${m.balance != null ? ` · ${m.balance} credits` : ''} · new things cost ~30 each` : `Meshy not connected: built-in models only${m.error ? ` (${m.error})` : ''}`;
+      if (!m.connected) return;
+      barChips.hidden = false;
+      BAR_PROPS.forEach((p, i) => {
+        const b = document.createElement('button'); b.className = 'chip'; b.type = 'button';
+        b.textContent = `${p.emoji} ${p.label}${i < MUST_HAVE ? '' : ' ·'}`; b.title = `${p.id} · ${p.size.join(' x ')} cm${i < MUST_HAVE ? ' · must have' : ' · nice to have'}`;
+        b.addEventListener('click', () => wish(p.prompt)); barChips.appendChild(b);
+      });
+    });
 
     // first impression: the donuts that started it all
     setTimeout(() => wish('I wish I had some donuts right now'), 600);

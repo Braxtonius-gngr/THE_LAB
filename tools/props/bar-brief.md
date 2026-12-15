@@ -12,6 +12,12 @@ two-top tables, one booth.
 
 ## How to make them
 
+**With the API (once `MESHY_API_KEY` is set):** open `lab/wish.html` and tap the bar chips; each is one
+of the props below with its prompt and size. Then `node tools/props/fetch-wishes.mjs --bake` brings the
+finished ones into `assets/props/` at their real size. Keep `lab/bar-props.mjs` in step with this list.
+
+**By hand:**
+
 Same as the apartments (`tools/props/README.md`): one prop per Meshy generation, realistic PBR,
 then name the export with its real size (`..._w240cm_...`, `..._h76cm_...`) so the baker scales
 it right. Ask for a game-ready, low-poly result: several recent Meshy exports came out at
