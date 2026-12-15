@@ -18,3 +18,10 @@ too low (the dining table was scaled by height instead).
 
 `assets/props/props.json` is the catalog. `tools/props/node_modules` is a symlink to the
 lab-fit toolchain's modules (gltf-transform, meshoptimizer, sharp).
+
+## Wished props (Meshy API)
+
+`lab/wish.html` can make props with Meshy's API through the `wish` edge function (see HANDOFF). Finished
+models wait in the `wishes` storage bucket; `node tools/props/fetch-wishes.mjs` downloads the bar props to
+`tools/props/wished/`, reads each model's size, works out the uniform scale to its real size and prints the
+bake command and the `props.json` entry (`--bake` runs the bakes too).

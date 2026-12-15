@@ -576,10 +576,12 @@ function sparkle(group, h) {
 
 const STAGE_LABELS = ['Placing it', 'Sketching the shape', 'Sculpting', 'Painting it in', 'Ready'];
 
-async function finalModel(wish) {
+// the generator (lab/wish-meshy.mjs: Meshy text-to-3D) gets first say; it passes on wishes the built-in
+// library already knows (returns null), and its progress lines go to the status pill
+async function finalModel(wish, progress = () => {}) {
   if (typeof window.WISH_GENERATOR === 'function') {
     try {
-      const out = await window.WISH_GENERATOR(wish.raw, { THREE });
+      const out = await window.WISH_GENERATOR(wish.raw, { THREE, known: Boolean(wish.item), progress });
       if (out && out.object && out.object.isObject3D) return out.object;
     } catch (err) {
       console.warn('WISH_GENERATOR failed, using the built-in model', err);
@@ -613,9 +615,12 @@ export async function grantWish(text, onStage = () => {}) {
   await new Promise(res => tween(650, k => { block.position.y = (1 - bounce(k)) * 1.6; }, res));
 
   // build the real thing while the block sits there
-  const model = await finalModel(wish);
+  const model = await finalModel(wish, msg => onStage(0, wish, emoji, msg));
   rememberMaterials(model);
-  fitTo(model, size);
+  // a made-to-measure prop keeps its real proportions, at table scale (40 %, no wider than a metre)
+  const cm = model.userData.wish?.size_cm;
+  const k = cm ? Math.min(0.4, 1.0 / (Math.max(...cm) / 100)) : 0;
+  fitTo(model, cm ? cm.map(v => v / 100 * k) : size);
   model.visible = false;
   holder.add(model);
   await wait(350);
