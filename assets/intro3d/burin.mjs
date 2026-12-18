@@ -165,7 +165,10 @@ const FRAG = /* glsl */`
   uniform float uWobF;     // the hand's drift's scale (per unit): slow on the land, so a line undulates and never jitters
   uniform float uSwell;    // 0..1: each line swells and tapers along its length, as a burin's cut does
 
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  // (sine-free, Dave Hoskins' form: fract(sin(dot(p, k)) * 43758.5) loses
+  // its argument's precision on phone GPUs once p reaches the hundreds -
+  // the stipple's cells on a near figure - and collapses into streaks)
+  float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
