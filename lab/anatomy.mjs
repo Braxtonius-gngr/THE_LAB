@@ -1040,6 +1040,62 @@ function layoutPanels() {
 let wasWide = wide();
 window.addEventListener('resize', () => { if (wide() !== wasWide) { wasWide = wide(); layoutPanels(); } });
 
+// ---------- ?perf: what the ink costs ----------
+// (?perf, or ?perf=4 to draw the scene four times a frame so the cost
+// shows through the display's cap: the scene drawn every frame, each frame
+// timed to the GPU's finish (a one-pixel read), the median and worst over
+// the last two seconds, the draws and triangles one draw makes; and a
+// switch that turns the wrapped skin's lines off (uForm 0: the plate's own
+// triplanar hatch) and on again, so the two can be read side by side on
+// the device itself)
+const PERF = (() => { try { const q = new URLSearchParams(location.search); if (!q.has('perf')) return 0; return Math.max(1, Math.min(8, Math.round(+q.get('perf') || 1))); } catch (e) { return 0; } })();
+const perf = { times: [], el: null, wrap: true, px: new Uint8Array(4), shown: 0 };
+function perfWrap(on) {
+  perf.wrap = on;
+  scene.traverse(o => {
+    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    ms.forEach(m => {
+      const u = m && m.uniforms; if (!u || !u.uForm) return;
+      // (kept as it stood when turned off, so the Ink panel's pitch survives the switch)
+      if (!on) { if (u.uForm.value > 0) m.userData.formWas = u.uForm.value; u.uForm.value = 0; }
+      else if (m.userData.formWas != null) u.uForm.value = m.userData.formWas;
+    });
+  });
+  dirty = true;
+}
+function perfPanel() {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;right:max(8px,env(safe-area-inset-right));bottom:calc(max(8px,env(safe-area-inset-bottom)) + 4px);z-index:50;background:rgba(20,14,10,0.86);color:#E8DCC0;font:11px/1.45 ui-monospace,monospace;padding:7px 9px;border-radius:7px;min-width:190px;white-space:pre;';
+  const out = document.createElement('div'); el.appendChild(out);
+  const b = document.createElement('button'); b.type = 'button';
+  b.style.cssText = 'margin-top:6px;width:100%;font:11px ui-monospace,monospace;padding:5px;border-radius:5px;border:1px solid #8a7a5a;background:#2a1f18;color:#E8DCC0;';
+  const label = () => { b.textContent = perf.wrap ? 'Wrapped skin: on (tap for off)' : 'Wrapped skin: off (tap for on)'; };
+  b.onclick = () => { perfWrap(!perf.wrap); perf.times.length = 0; label(); };
+  label(); el.appendChild(b); document.body.appendChild(el);
+  perf.el = el; perf.out = out;
+}
+function perfFrame(now) {
+  const gl = renderer.getContext();
+  const t0 = performance.now();
+  for (let i = 0; i < PERF; i++) renderer.render(scene, camera);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, perf.px);   // (waits for the GPU)
+  const ms = performance.now() - t0;
+  perf.times.push([now, ms]);
+  while (perf.times.length && now - perf.times[0][0] > 2000) perf.times.shift();
+  if (now - perf.shown > 500 && perf.times.length > 4) {
+    perf.shown = now;
+    if (!perf.wrap) perfWrap(false);   // (a rebuilt man's new plates come in wrapped)
+    const v = perf.times.map(x => x[1]).sort((a, b) => a - b);
+    const med = v[v.length >> 1], worst = v[v.length - 1];
+    const info = renderer.info.render, buf = renderer.getDrawingBufferSize(new THREE.Vector2());
+    perf.out.textContent =
+      `ink ${perf.wrap ? 'wrapped' : 'plain'} · ${state.pose}\n` +
+      `${PERF}× draw: ${med.toFixed(1)} ms median, ${worst.toFixed(1)} worst\n` +
+      `one draw: ${(med / PERF).toFixed(2)} ms\n` +
+      `${info.calls} calls · ${(info.triangles / 1000).toFixed(0)}k tris\n` +
+      `${buf.x}×${buf.y} @${renderer.getPixelRatio().toFixed(2)}`;
+  }
+}
 // ---------- the loop ----------
 let dirty = true, last = performance.now();
 function size() {
@@ -1063,6 +1119,7 @@ function loop(now) {
     if (tween.t >= 1) tween = null;
     dirty = true;
   }
+  if (PERF) dirty = true;
   if (dirty) {
     aimIntoBand();
     placeCamera();
@@ -1070,7 +1127,7 @@ function loop(now) {
     // turned with the view as the valley turns it with the seat, so the men
     // are lit from the plate's upper left whichever way you look at them)
     burinTick(scene, camera, renderer, 0, labKey.copy(KEY_SEAT).applyAxisAngle(UP, view.yaw));
-    renderer.render(scene, camera);
+    if (PERF) perfFrame(now); else renderer.render(scene, camera);
     dirty = false;
   }
   requestAnimationFrame(loop);
@@ -1086,6 +1143,7 @@ function open() {
   size();
   Object.assign(view, framing('all', -1));
   ui.tools(); ui.syncFrame();
+  if (PERF) perfPanel();
   // (the panel folding or the tools row changing moves the strip: redraw)
   if (window.ResizeObserver) { const ro = new ResizeObserver(() => { aimIntoBand(); dirty = true; }); ro.observe($('#dock')); }
   requestAnimationFrame(loop);
@@ -1128,4 +1186,4 @@ initDevOverlay(figures, {
   }
 });
 // the lab's own hook for the visual checks (scripts in a headless browser)
-window.__lab = { state, setFirm, gorgeTo, setLook, setWearView, setGhost, setCompareRaw, setClothPush, pose: (f) => pose(0, f), step: dt => pose(dt), redraw: () => { dirty = true; }, goTo, buildAll, slots, cmpSlots, active, setCompare, setPaint, layoutPanels, ui, view, camera, framing };
+window.__lab = { state, setFirm, gorgeTo, setLook, setWearView, setGhost, setCompareRaw, setClothPush, pose: (f) => pose(0, f), step: dt => pose(dt), redraw: () => { dirty = true; }, goTo, buildAll, slots, cmpSlots, active, setCompare, setPaint, layoutPanels, ui, view, camera, framing, perfWrap };
