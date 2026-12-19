@@ -42,3 +42,12 @@ Read `HANDOFF.md` first: current state (lab-v51), credentials/infra notes, the o
 
 ## Running
 Serve the repo root with any static server (`npx serve .` or `python -m http.server`) and open `/lab/anatomy.html`.
+
+## Project status and handoffs (brax-vault)
+
+The owner keeps every project's status and session handoffs in the private repo `braxtonius-gngr/brax-vault`. This project's page there is `Projects/THE_LAB.md`.
+
+- **Start of a session:** read the vault's `Now.md`, this project's page and the newest session note it links. Check its handoff against this repo before relying on it.
+- **End of a session, or stopping with work left:** follow the vault's `CLAUDE.md`: a session note ending in a Handoff, the page's Status block, and this project's row in `Now.md`. `HANDOFF.md` here stays the detailed handoff; the vault gets the summary.
+- **No access to the vault?** Put the session note and status update in your final reply under the heading "Vault handoff".
+- Never write keys, passwords, tokens or `.env` contents to the vault.
