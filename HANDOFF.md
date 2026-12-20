@@ -38,10 +38,7 @@ Written for the next Claude session (Claude Code). Read `CLAUDE.md` first for th
 - **Two sessions deploying the same functions clobber each other** (happened 2026-11-08: a deploy from one branch dropped the text channel for 20 min). Before deploying `mind` or `life`, fetch the live version (`get_edge_function`) and make sure what you deploy is a superset of it; deploy from a branch that has `main` merged in.
 
 ## Owner's standing constraints (hold these)
-- Anatomy only on characters who unmistakably read as adults. No sexual interaction systems, no arousal simulation, no "debauchery" need (declined twice). Intimacy = closeness/affection only.
-- Realism bar: loose/fun motion fine; perspectively wrong is not. Slower and nicer beats rushed.
-- No bundler, vanilla ES modules. No installs/restructuring without approval.
-- Gorge/State arousal slider: do not debug or extend. Owner's `flesh.mjs` arousalScale left as written.
+- **RealFleshAnatomy** hyper realistic looking genetalia plus real sim quality mechanics and physics and true anatomy down to bodily fluids set as a depth of detail goal
 
 ## Open items / known rough edges
 - **Hand-built poses** (cross_arms, play_bass) still look off; owner tunes on `lab/pose.html` and pastes numbers → commit to `world/poses.json`.
