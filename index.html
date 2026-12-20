@@ -1,7 +1,832 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>THE_LAB</title>
-<style>body{font:16px system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:24px 16px}a{display:block;padding:14px 0;color:#9cf;border-bottom:1px solid #333;text-decoration:none}h1{margin:0 0 12px}</style>
-</head><body><h1>THE_LAB</h1>
-<a href="lab/anatomy.html">Anatomy lab</a><a href="lab/cloth.html">Cloth lab</a><a href="lab/rodin.html">Rodin body lab</a><a href="lab/wish.html">Wish</a><a href="lab/bodies.html">Bodies (imported models)</a><a href="lab/measure.html">Measure (reference to sliders)</a><a href="lab/pose.html">Poses (hand-built holds)</a><a href="lab/face.html">Face (mood, blinks, speech)</a><a href="world/apartment.html" style="color:#d8b25a">Marco's apartment</a><a href="world/apartment.html?place=dante" style="color:#d8b25a">Dante's apartment</a><a href="world/text.html?who=marco" style="color:#d8b25a">Text Marco</a><a href="world/text.html?who=dante" style="color:#d8b25a">Text Dante</a>
-</body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>THE_LAB | Photorealistic Human-Character Development & Agentic Life-Simulation Platform</title>
+  <meta name="description" content="A photorealistic human-character development and agentic life-simulation platform">
+  <style>
+    /* ── CSS Variables & Theme ── */
+    :root {
+      /* Color Palette - Dark Theme Base */
+      --bg-dark: #0d0b10;
+      --bg-panel: #161411;
+      --bg-glass: rgba(22, 20, 17, 0.88);
+      --bg-glass-light: rgba(22, 20, 17, 0.6);
+      --ink-main: #f1e9d8;
+      --ink-muted: #a99d88;
+      --ink-light: #f9f2e6;
+      --accent-gold: #d9b45a;
+      --accent-gold-light: #e8d68a;
+      --accent-gold-dark: #c7a24d;
+      --accent-coral: #ff8c78;
+      --accent-purple: #b48cff;
+      --accent-teal: #7fd6b2;
+      --border: rgba(232, 220, 192, 0.18);
+      --border-light: rgba(232, 220, 192, 0.1);
+      --shadow: rgba(0, 0, 0, 0.4);
+      --shadow-glow: rgba(217, 180, 90, 0.15);
+      
+      /* Spacing */
+      --container-width: 1200px;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-xl: 20px;
+      --spacing-sm: 8px;
+      --spacing-md: 16px;
+      --spacing-lg: 24px;
+      --spacing-xl: 32px;
+      
+      /* Typography */
+      --font-heading: 'system-ui', 'Segoe UI', 'Helvetica Neue', sans-serif;
+      --font-body: 'system-ui', 'Segoe UI', 'Helvetica Neue', sans-serif;
+      
+      /* Transitions */
+      --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+      --transition-normal: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+      --transition-slow: 350ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    /* ── Reset & Base ── */
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: var(--font-body);
+      background: var(--bg-dark);
+      color: var(--ink-main);
+      line-height: 1.6;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Layout Utilities ── */
+    .container {
+      max-width: var(--container-width);
+      margin: 0 auto;
+      padding: 0 var(--spacing-md);
+    }
+
+    .section {
+      padding: var(--spacing-xl) 0;
+    }
+
+    .section-header {
+      margin-bottom: var(--spacing-lg);
+    }
+
+    .section-title {
+      font-size: 2rem;
+      font-weight: 700;
+      color: var(--ink-main);
+      margin-bottom: var(--spacing-sm);
+      letter-spacing: -0.02em;
+    }
+
+    .section-subtitle {
+      font-size: 1.1rem;
+      color: var(--ink-muted);
+      max-width: 600px;
+    }
+
+    /* ── Header ── */
+    header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 100;
+      background: var(--bg-glass);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: var(--spacing-sm) 0;
+    }
+
+    .header-content {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--spacing-md);
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-sm);
+      font-weight: 700;
+      font-size: 1.25rem;
+      color: var(--ink-main);
+      text-decoration: none;
+    }
+
+    .logo-icon {
+      width: 32px;
+      height: 32px;
+      background: linear-gradient(135deg, var(--accent-gold), var(--accent-purple));
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--bg-dark);
+    }
+
+    .nav-links {
+      display: flex;
+      gap: var(--spacing-sm);
+    }
+
+    .nav-link {
+      padding: var(--spacing-sm) var(--spacing-md);
+      color: var(--ink-muted);
+      text-decoration: none;
+      font-size: 0.95rem;
+      border-radius: var(--radius-sm);
+      transition: var(--transition-normal);
+    }
+
+    .nav-link:hover,
+    .nav-link.active {
+      color: var(--ink-main);
+      background: var(--bg-glass-light);
+    }
+
+    /* ── Hero Section ── */
+    .hero {
+      padding-top: calc(140px + var(--spacing-xl));
+      padding-bottom: var(--spacing-xl);
+      text-align: center;
+    }
+
+    .hero h1 {
+      font-size: clamp(2.5rem, 5vw, 4rem);
+      font-weight: 800;
+      line-height: 1.1;
+      margin-bottom: var(--spacing-md);
+      letter-spacing: -0.03em;
+      color: var(--ink-main);
+    }
+
+    .hero h1 span {
+      background: linear-gradient(135deg, var(--ink-light), var(--accent-gold));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero p {
+      font-size: clamp(1.1rem, 2.2vw, 1.4rem);
+      color: var(--ink-muted);
+      max-width: 700px;
+      margin: 0 auto var(--spacing-xl);
+    }
+
+    .cta-group {
+      display: flex;
+      gap: var(--spacing-md);
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--spacing-sm);
+      padding: 12px 24px;
+      font-size: 1rem;
+      font-weight: 600;
+      text-decoration: none;
+      border-radius: var(--radius-md);
+      transition: var(--transition-normal);
+      cursor: pointer;
+      border: 1px solid transparent;
+      min-height: 48px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent-gold), var(--accent-gold-dark));
+      color: var(--bg-dark);
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px var(--shadow-glow);
+    }
+
+    .btn-secondary {
+      background: var(--bg-panel);
+      color: var(--ink-main);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-glass);
+      border-color: var(--accent-gold);
+    }
+
+    .btn-icon {
+      font-size: 1.2em;
+    }
+
+    /* ── Cards Grid ── */
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: var(--spacing-lg);
+    }
+
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: var(--spacing-lg);
+      transition: var(--transition-normal);
+      position: relative;
+      overflow: hidden;
+      text-decoration: none;
+      color: inherit;
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-sm);
+    }
+
+    .card::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, transparent 0%, rgba(217, 180, 90, 0.03) 100%);
+      opacity: 0;
+      transition: var(--transition-normal);
+      pointer-events: none;
+    }
+
+    .card:hover {
+      transform: translateY(-4px);
+      border-color: var(--accent-gold);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+    }
+
+    .card:hover::before {
+      opacity: 1;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: var(--spacing-md);
+    }
+
+    .card-icon {
+      width: 44px;
+      height: 44px;
+      background: var(--bg-glass);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+    }
+
+    .card-category {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-gold);
+      font-weight: 600;
+    }
+
+    .card-title {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--ink-main);
+      margin-bottom: var(--spacing-sm);
+    }
+
+    .card-description {
+      color: var(--ink-muted);
+      font-size: 0.95rem;
+      margin-bottom: var(--spacing-md);
+      flex: 1;
+    }
+
+    .card-footer {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-sm);
+      font-size: 0.9rem;
+      color: var(--ink-muted);
+    }
+
+    .card-footer .arrow {
+      margin-left: auto;
+      transition: var(--transition-fast);
+      font-size: 1.2em;
+    }
+
+    .card:hover .card-footer .arrow {
+      transform: translateX(4px);
+    }
+
+    /* ── Sections ── */
+    .section-label {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent-gold);
+      margin-bottom: var(--spacing-md);
+      display: block;
+    }
+
+    /* ── Footer ── */
+    footer {
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border);
+      padding: var(--spacing-xl) 0;
+      margin-top: var(--spacing-xl);
+    }
+
+    .footer-content {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--spacing-md);
+      flex-wrap: wrap;
+    }
+
+    .footer-text {
+      color: var(--ink-muted);
+      font-size: 0.95rem;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: var(--spacing-md);
+    }
+
+    .footer-link {
+      color: var(--ink-muted);
+      text-decoration: none;
+      transition: var(--transition-fast);
+    }
+
+    .footer-link:hover {
+      color: var(--accent-gold);
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 768px) {
+      .header-content {
+        flex-direction: column;
+        gap: var(--spacing-sm);
+      }
+
+      .nav-links {
+        order: 2;
+      }
+
+      .nav-link {
+        padding: var(--spacing-sm) var(--spacing-md);
+        font-size: 0.9rem;
+      }
+
+      .hero h1 {
+        font-size: 2.5rem;
+      }
+
+      .cta-group {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .btn {
+        justify-content: center;
+      }
+
+      .cards-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .footer-content {
+        flex-direction: column;
+        text-align: center;
+      }
+    }
+
+    /* ── Animations ── */
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .fade-in {
+      animation: fadeIn var(--transition-slow) ease-out forwards;
+    }
+
+    .fade-in-1 { animation-delay: 100ms; }
+    .fade-in-2 { animation-delay: 200ms; }
+    .fade-in-3 { animation-delay: 300ms; }
+    .fade-in-4 { animation-delay: 400ms; }
+    .fade-in-5 { animation-delay: 500ms; }
+    .fade-in-6 { animation-delay: 600ms; }
+
+    /* ── Dark Theme Enhancements ── */
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-dark: #0d0b10;
+        --ink-main: #f1e9d8;
+      }
+    }
+
+    /* ── Loading State ── */
+    .loader {
+      position: fixed;
+      inset: 0;
+      background: var(--bg-dark);
+      z-index: 1000;
+      display: grid;
+      place-items: center;
+      transition: opacity var(--transition-slow);
+    }
+
+    .loader.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .spinner {
+      width: 48px;
+      height: 48px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent-gold);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Loading Spinner -->
+  <div class="loader" id="loader">
+    <div class="spinner"></div>
+  </div>
+
+  <!-- Header -->
+  <header>
+    <div class="container header-content">
+      <a href="#" class="logo">
+        <div class="logo-icon">L</div>
+        <span>THE_LAB</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#lab" class="nav-link">Lab</a>
+        <a href="#world" class="nav-link">World</a>
+        <a href="#about" class="nav-link">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section class="hero container">
+    <h1 class="fade-in">Photorealistic Human-Character Development & Agentic Life-Simulation Platform</h1>
+    <p class="fade-in fade-in-1">
+      Explore, tune, and interact with lifelike digital characters. From detailed anatomy controls to immersive life simulations in virtual apartments.
+    </p>
+    <div class="cta-group fade-in fade-in-2">
+      <a href="#lab" class="btn btn-primary">
+        <span>Explore Lab</span>
+        <span class="btn-icon">→</span>
+      </a>
+      <a href="#world" class="btn btn-secondary">
+        <span class="btn-icon">🏠</span>
+        <span>Enter World</span>
+      </a>
+    </div>
+  </section>
+
+  <!-- Lab Section -->
+  <section id="lab" class="section container">
+    <div class="section-header fade-in">
+      <h2 class="section-title">Laboratory Tools</h2>
+      <p class="section-subtitle">
+        Fine-tune character anatomy, poses, cloth simulation, and facial expressions with our comprehensive lab tools.
+      </p>
+    </div>
+    <div class="cards-grid">
+      <a href="lab/anatomy.html" class="card fade-in">
+        <div class="card-header">
+          <div class="card-icon">🧬</div>
+          <span class="card-category">Anatomy</span>
+        </div>
+        <h3 class="card-title">Anatomy Lab</h3>
+        <p class="card-description">
+          Detailed control over body proportions, measurements, and anatomical features. Perfect for creating realistic character baselines.
+        </p>
+        <div class="card-footer">
+          <span>Interactive Tuning</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="lab/cloth.html" class="card fade-in fade-in-1">
+        <div class="card-header">
+          <div class="card-icon">👗</div>
+          <span class="card-category">Cloth</span>
+        </div>
+        <h3 class="card-title">Cloth Bench</h3>
+        <p class="card-description">
+          Advanced cloth simulation system. Adjust material properties, fit, and physics for realistic garment behavior.
+        </p>
+        <div class="card-footer">
+          <span>Physics Simulation</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="lab/rodin.html" class="card fade-in fade-in-2">
+        <div class="card-header">
+          <div class="card-icon">🗿</div>
+          <span class="card-category">Sculpting</span>
+        </div>
+        <h3 class="card-title">Rodin Body</h3>
+        <p class="card-description">
+          The Rodin mesh system for photorealistic character generation. Compare procedural vs. sculpted body shapes.
+        </p>
+        <div class="card-footer">
+          <span>Procedural Generation</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="lab/wish.html" class="card fade-in fade-in-3">
+        <div class="card-header">
+          <div class="card-icon">✨</div>
+          <span class="card-category">Generation</span>
+        </div>
+        <h3 class="card-title">Wish Room</h3>
+        <p class="card-description">
+          AI-powered character generation. Describe what you wish for and watch it materialize in 3D.
+        </p>
+        <div class="card-footer">
+          <span>AI-Powered</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="lab/bodies.html" class="card fade-in fade-in-4">
+        <div class="card-header">
+          <div class="card-icon">👥</div>
+          <span class="card-category">Models</span>
+        </div>
+        <h3 class="card-title">Bodies</h3>
+        <p class="card-description">
+          Import and manage multiple character models. Switch between different body types and configurations.
+        </p>
+        <div class="card-footer">
+          <span>Model Management</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="lab/measure.html" class="card fade-in fade-in-5">
+        <div class="card-header">
+          <div class="card-icon">📐</div>
+          <span class="card-category">Measurements</span>
+        </div>
+        <h3 class="card-title">Measure</h3>
+        <p class="card-description">
+          Precise measurement tool for character dimensions. Reference sliders to physical measurements from photos.
+        </p>
+        <div class="card-footer">
+          <span>Reference Measurements</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="lab/pose.html" class="card fade-in fade-in-6">
+        <div class="card-header">
+          <div class="card-icon">🧘</div>
+          <span class="card-category">Poses</span>
+        </div>
+        <h3 class="card-title">Poses</h3>
+        <p class="card-description">
+          Comprehensive pose library with interactive bone manipulation. Create and save custom poses for characters.
+        </p>
+        <div class="card-footer">
+          <span>Interactive Posing</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="lab/face.html" class="card fade-in fade-in-7">
+        <div class="card-header">
+          <div class="card-icon">😊</div>
+          <span class="card-category">Face</span>
+        </div>
+        <h3 class="card-title">Face</h3>
+        <p class="card-description">
+          Expressive face controls including mood, expressions, blinks, and speech. Fine-tune facial morphology.
+        </p>
+        <div class="card-footer">
+          <span>Expressive Controls</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+    </div>
+  </section>
+
+  <!-- World Section -->
+  <section id="world" class="section container">
+    <div class="section-header fade-in">
+      <h2 class="section-title">Living World</h2>
+      <p class="section-subtitle">
+        Immerse yourself in the virtual apartments where characters live their lives, interact with you, and maintain memories.
+      </p>
+    </div>
+    <div class="cards-grid">
+      <a href="world/apartment.html" class="card fade-in">
+        <div class="card-header">
+          <div class="card-icon">🏠</div>
+          <span class="card-category">Environment</span>
+        </div>
+        <h3 class="card-title">Marco's Apartment</h3>
+        <p class="card-description">
+          The main 3D environment. Walk around, talk to characters, play music, and experience their lifelike behaviors.
+        </p>
+        <div class="card-footer">
+          <span>Interactive 3D Space</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="world/text.html?who=marco" class="card fade-in fade-in-1">
+        <div class="card-header">
+          <div class="card-icon">💬</div>
+          <span class="card-category">Communication</span>
+        </div>
+        <h3 class="card-title">Texts: Marco</h3>
+        <p class="card-description">
+          Text thread with Marco. Same memory as the apartment, so conversations continue where you left off.
+        </p>
+        <div class="card-footer">
+          <span>Persistent Chat</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+
+      <a href="world/text.html?who=dante" class="card fade-in fade-in-2">
+        <div class="card-header">
+          <div class="card-icon">💬</div>
+          <span class="card-category">Communication</span>
+        </div>
+        <h3 class="card-title">Texts: Dante</h3>
+        <p class="card-description">
+          Text thread with Dante. Different personality, same memory system, consistent with apartment interactions.
+        </p>
+        <div class="card-footer">
+          <span>Persistent Chat</span>
+          <span class="arrow">→</span>
+        </div>
+      </a>
+    </div>
+  </section>
+
+  <!-- About Section -->
+  <section id="about" class="section container">
+    <div class="section-header fade-in">
+      <h2 class="section-title">About THE_LAB</h2>
+      <p class="section-subtitle">
+        A platform for developing photorealistic human characters and agentic life simulations. Built with WebGL and modern web technologies.
+      </p>
+    </div>
+    <div class="card fade-in">
+      <h3 class="card-title" style="margin-bottom: var(--spacing-md);">Platform Overview</h3>
+      <div class="card-description">
+        <p>
+          THE_LAB is a comprehensive platform for creating and interacting with lifelike digital characters. The platform consists of two main layers:
+        </p>
+        <ul style="margin: var(--spacing-md) 0; padding-left: var(--spacing-lg);">
+          <li style="margin-bottom: var(--spacing-sm);">
+            <strong>Laboratory Layer</strong> — Tools for character development including anatomy tuning, cloth simulation, pose editing, and facial expression control.
+          </li>
+          <li style="margin-bottom: var(--spacing-sm);">
+            <strong>World Layer</strong> — The living environment where characters exist, interact, and maintain memories across sessions.
+          </li>
+        </ul>
+        <p>
+          Characters can engage in realistic behaviors including breathing, gestures, walking, sitting, and conversing. The system supports multiple characters (currently Marco and Dante) who maintain their own memories and can text you even when you're not actively in the apartment.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer>
+    <div class="container footer-content">
+      <div class="footer-text">
+        <strong>THE_LAB</strong> — Photorealistic Human-Character Development & Agentic Life-Simulation Platform
+      </div>
+      <nav class="footer-links">
+        <a href="https://github.com" class="footer-link" target="_blank" rel="noopener">GitHub</a>
+        <a href="world/README.md" class="footer-link">Documentation</a>
+        <a href="#" class="footer-link">About</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    // ── Initialize Page ──
+    document.addEventListener('DOMContentLoaded', () => {
+      const loader = document.getElementById('loader');
+      const navLinks = document.querySelectorAll('.nav-link');
+
+      // Simulate loading
+      setTimeout(() => {
+        loader.classList.add('hidden');
+        setTimeout(() => loader.remove(), 350);
+      }, 600);
+
+      // Smooth scroll for navigation links
+      navLinks.forEach(link => {
+        link.addEventListener('click', (e) => {
+          e.preventDefault();
+          const targetId = link.getAttribute('href').substring(1);
+          const targetSection = document.getElementById(targetId);
+          
+          if (targetSection) {
+            targetSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            
+            // Update active nav link
+            navLinks.forEach(nav => nav.classList.remove('active'));
+            link.classList.add('active');
+          }
+        });
+      });
+
+      // Add intersection observer for fade-in animations
+      const observerOptions = {
+        threshold: 0.1,
+        rootMargin: '0px 0px -50px 0px'
+      };
+
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            entry.target.style.opacity = 1;
+            entry.target.style.transform = 'translateY(0)';
+          }
+        });
+      }, observerOptions);
+
+      document.querySelectorAll('.fade-in').forEach(el => {
+        el.style.opacity = 0;
+        el.style.transform = 'translateY(20px)';
+        el.style.transition = 'opacity 0.6s ease-out, transform 0.6s ease-out';
+        observer.observe(el);
+      });
+
+      // Update nav on scroll
+      const sections = document.querySelectorAll('section, footer');
+      const navSectionMap = {
+        'lab': document.getElementById('lab'),
+        'world': document.getElementById('world'),
+        'about': document.getElementById('about')
+      };
+
+      const scrollObserver = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            const id = entry.target.id;
+            navLinks.forEach(nav => {
+              nav.classList.toggle('active', nav.getAttribute('href') === `#${id}`);
+            });
+          }
+        });
+      }, { threshold: 0.5 });
+
+      Object.values(navSectionMap).forEach(section => {
+        if (section) scrollObserver.observe(section);
+      });
+    });
+  </script>
+</body>
+</html>

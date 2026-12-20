@@ -1,6 +1,7 @@
 import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import fs from 'fs';
-const doc=await new NodeIO().read(process.env.WORK+'/fixed.glb');const prim=doc.getRoot().listMeshes()[0].listPrimitives()[0];
+const doc=await new NodeIO().registerExtensions(ALL_EXTENSIONS).read(process.env.WORK+'/fixed.glb');const prim=doc.getRoot().listMeshes()[0].listPrimitives()[0];
 const P=prim.getAttribute('POSITION').getArray(),UV=prim.getAttribute('TEXCOORD_0').getArray(),I=prim.getIndices().getArray();
 fs.writeFileSync(process.env.WORK+'/pos.bin',Buffer.from(P.buffer,P.byteOffset,P.byteLength));fs.writeFileSync(process.env.WORK+'/uv.bin',Buffer.from(UV.buffer,UV.byteOffset,UV.byteLength));
 fs.writeFileSync(process.env.WORK+'/idx.bin',Buffer.from(new Uint32Array(I).buffer));

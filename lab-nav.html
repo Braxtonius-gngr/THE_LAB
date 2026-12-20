@@ -1,0 +1,111 @@
+<!-- Lab Navigation Component -->
+<div class="lab-nav" id="labNav">
+  <div class="lab-nav-content">
+    <a href="../" class="lab-nav-home">
+      <span class="lab-nav-icon">🏠</span>
+      <span class="lab-nav-label">THE_LAB</span>
+    </a>
+    <nav class="lab-nav-links">
+      <a href="anatomy.html" class="lab-nav-link">Anatomy</a>
+      <a href="cloth.html" class="lab-nav-link">Cloth</a>
+      <a href="rodin.html" class="lab-nav-link">Rodin</a>
+      <a href="wish.html" class="lab-nav-link">Wish</a>
+      <a href="bodies.html" class="lab-nav-link">Bodies</a>
+      <a href="measure.html" class="lab-nav-link">Measure</a>
+      <a href="pose.html" class="lab-nav-link">Poses</a>
+      <a href="face.html" class="lab-nav-link">Face</a>
+    </nav>
+  </div>
+</div>
+
+<style>
+  .lab-nav {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 100;
+    background: var(--bg-glass, rgba(22, 20, 17, 0.88));
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border, rgba(232, 220, 192, 0.18));
+    padding: var(--spacing-sm, 8px) 0;
+  }
+
+  .lab-nav-content {
+    max-width: var(--container-width, 1200px);
+    margin: 0 auto;
+    padding: 0 var(--spacing-md, 16px);
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-lg, 24px);
+  }
+
+  .lab-nav-home {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: var(--ink-main, #f1e9d8);
+    text-decoration: none;
+    padding: var(--spacing-sm, 8px) var(--spacing-md, 16px);
+    border-radius: var(--radius-md, 12px);
+    transition: var(--transition-normal, 250ms cubic-bezier(0.4, 0, 0.2, 1));
+  }
+
+  .lab-nav-home:hover {
+    background: var(--bg-glass-light, rgba(22, 20, 17, 0.6));
+  }
+
+  .lab-nav-icon {
+    font-size: 1.4em;
+  }
+
+  .lab-nav-links {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .lab-nav-link {
+    padding: var(--spacing-sm, 8px) var(--spacing-md, 16px);
+    color: var(--ink-muted, #a99d88);
+    text-decoration: none;
+    font-size: 0.9rem;
+    border-radius: var(--radius-sm, 8px);
+    transition: var(--transition-normal, 250ms cubic-bezier(0.4, 0, 0.2, 1));
+  }
+
+  .lab-nav-link:hover,
+  .lab-nav-link.active {
+    color: var(--ink-main, #f1e9d8);
+    background: var(--bg-glass-light, rgba(22, 20, 17, 0.6));
+  }
+
+  @media (max-width: 900px) {
+    .lab-nav-content {
+      flex-wrap: wrap;
+    }
+
+    .lab-nav-links {
+      order: 2;
+      width: 100%;
+    }
+
+    .lab-nav-link {
+      padding: 6px 12px;
+      font-size: 0.85rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .lab-nav-home {
+      padding: 6px 12px;
+      font-size: 1rem;
+    }
+
+    .lab-nav-icon {
+      font-size: 1.2em;
+    }
+  }
+</style>
