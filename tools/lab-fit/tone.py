@@ -23,8 +23,10 @@ C=np.zeros((n,3));cnt=np.zeros(n);np.add.at(C,inv,lo[v,u]);np.add.at(cnt,inv,1);
 T=C.copy();fi=np.where(free)[0]
 for it in range(2500): T[fi]=(L@T)[fi]
 g=np.clip(T/np.maximum(C,1),0.85,1.18)
-for it in range(10): g[fi]=0.5*g[fi]+0.5*(L@g)[fi]
-print('band verts',free.sum(),'gain range',g[fi].min(0).round(3),g[fi].max(0).round(3))
+for it in range(10): 
+    if len(fi) > 0:
+        g[fi]=0.5*g[fi]+0.5*(L@g)[fi]
+print('band verts',free.sum(),'gain range',g[fi].min(0).round(3) if len(fi) > 0 else 'none',g[fi].max(0).round(3) if len(fi) > 0 else 'none')
 gv=g[inv]
 gain=np.ones((h,w,3),np.float32)
 tri=np.where(free[F].any(1))[0]

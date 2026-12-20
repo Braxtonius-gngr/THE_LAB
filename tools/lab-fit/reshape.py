@@ -1,16 +1,19 @@
 import numpy as np, scipy.sparse as sp
-P=np.fromfile('pos.bin',np.float32).reshape(-1,3).astype(float);I=np.fromfile('idx.bin',np.uint32).reshape(-1,3)
-W=np.load('W.npy');vm=np.load('vmask.npy')
-# weld UV-seam duplicates by position
+P=np.fromfile('pos.bin',np.float32).reshape(-1,3).astype(float)
+UV=np.fromfile('uv.bin',np.float32).reshape(-1,2)
+I=np.fromfile('idx.bin',np.uint32).reshape(-1,3)
+W=np.load('newW.npy');vm=np.load('vmask.npy')
+# Weld UV-seam duplicates by position (using W keys)
 key=np.round(W*1e5).astype(np.int64);_,uid,inv=np.unique(key,axis=0,return_index=True,return_inverse=True);inv=inv.ravel()
-U=W[uid].copy();n=len(U);F=inv[I]
+U=P.copy();n=len(U);F=inv[I]
 m=np.zeros(n,bool);np.logical_or.at(m,inv,vm)
 e=np.vstack([F[:,[0,1]],F[:,[1,2]],F[:,[2,0]]]);A=sp.coo_matrix((np.ones(len(e)),(e[:,0],e[:,1])),shape=(n,n));A=((A+A.T)>0).astype(float).tocsr()
 deg=np.asarray(A.sum(1)).ravel();Dinv=sp.diags(1/np.maximum(deg,1))
 L=Dinv@A
-# fill speckle holes: a vertex joins if most neighbours are briefs (and it's in the pelvis band)
+# Fill speckle holes: a vertex joins if most neighbours are briefs (and it's in the pelvis band)
+# Using UV coordinates for conditions (0-1 range) instead of positions (mm range)
 for _ in range(6):
-  frac=L@m.astype(float); m=m|((frac>0.5)&(U[:,1]>0.62)&(U[:,1]<1.0))
+  frac=L@m.astype(float); m=m|((frac>0.5)&(UV[:,1]>0.62)&(UV[:,1]<1.0))
 for _ in range(2):
   frac=L@m.astype(float); m=m&(frac>0.25)
 print('briefs verts (welded)',m.sum(),'of',n)
@@ -27,6 +30,7 @@ for r in range(1,8):
 tap=np.clip(ringd/6,0,1);tap=tap*tap*(3-2*tap)
 N=normals(U);U[m]-=N[m]*(0.004*tap[m])[:,None]
 # 2) pouch zone: front-centre and crotch - relax to a membrane between belly and inner thighs
+# Using position-based conditions (positions are in mm)
 pouch=m&(((z>0.0)&(abs(x)<0.08)&(y>0.73)&(y<0.94))|((abs(x)<0.045)&(y>0.73)&(y<0.83)))
 # thin-plate fill: solve L^2 U = 0 over the patch (+1 ring), two rings outside held -
 # matches the surrounding skin's position and slope, so its curvature runs through
@@ -104,7 +108,7 @@ for rnd in range(8):
     if rnd == 0 or bad.sum() == 0: print('round', rnd, 'folded/steep', bad.sum())
     if bad.sum() == 0: break
     bv = np.zeros(n, bool); bv[F[bad].ravel()] = True
-    for _ in range(1 + rnd // 2): bv = bv | ((A @ bv.astype(float)) > 0)
+    for _ in range(1 + rnd // 2): bv = bv | ((A @bv.astype(float)) > 0)
     vi = np.where(bv)[0]
     for it in range(120): U[vi] = 0.5 * U[vi] + 0.5 * (L @ U)[vi]
 print('after untangle: folded/steep', int(bad.sum()))
@@ -117,6 +121,6 @@ for it in range(60): U[wi]=0.6*U[wi]+0.4*(L@U)[wi]
 for it in range(60):
   U[wi]=U[wi]+0.5*((L@U)[wi]-U[wi]); U[wi]=U[wi]-0.53*((L@U)[wi]-U[wi])
 print('waistband band verts',wb.sum())
-print('moved max (cm)',np.linalg.norm(U-W[uid],axis=1).max()*100,'pouch verts',pouch.sum())
-newW=U[inv]
-np.save('newW.npy',newW);np.save('mask_w.npy',m[inv]);np.save('pouch_w.npy',pouch[inv])
+print('moved max (cm)',np.linalg.norm(U-P,axis=1).max()*100,'pouch verts',pouch.sum())
+# Save reshaped positions (using same filenames as input for compatibility)
+np.save('newW.npy',U);np.save('mask_w.npy',m);np.save('pouch_w.npy',pouch)
