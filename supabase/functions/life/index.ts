@@ -26,7 +26,11 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 const embed = async (t: string) => JSON.stringify(await embedder.run(t, { mean_pool: true, normalize: true }));
-const local = (d: Date) => d.toLocaleString("en-US", { timeZone: "America/Chicago", weekday: "long", hour: "numeric", minute: "2-digit" });
+const safeTz = (tz: unknown) => {
+  if (typeof tz !== "string" || !tz) return "America/Chicago";
+  try { Intl.DateTimeFormat("en-US", { timeZone: tz }); return tz; } catch { return "America/Chicago"; }
+};
+const local = (d: Date, tz = "America/Chicago") => d.toLocaleString("en-US", { timeZone: safeTz(tz), weekday: "long", hour: "numeric", minute: "2-digit" });
 
 const logUse = (fn: string, d: { usage?: { input_tokens?: number; output_tokens?: number } }) =>
   db.from("api_usage").insert({ fn, model: MODEL, input_tokens: d.usage?.input_tokens || 0, output_tokens: d.usage?.output_tokens || 0 }).then(() => {});
@@ -70,8 +74,10 @@ Deno.serve(async (req) => {
       }
       // ?who=1: where everyone is right now, for the page to spawn only the people actually there
       if (new URL(req.url).searchParams.get("who")) {
-        const [{ data: cs }, { data: ss }] = await Promise.all([db.from("characters").select("id,name,home_location").not("persona", "is", null), db.from("character_state").select("character_id,location,current_task,updated_at")]);
-        return json({ people: (cs || []).map((c) => { const st = (ss || []).find((x) => x.character_id === c.id); return { id: c.id, name: c.name, home: c.home_location, where: st?.location || c.home_location, doing: st?.current_task || null, since: st?.updated_at || null }; }) });
+        let { data: cs, error: csErr } = await db.from("characters").select("id,name,home_location,sex").not("persona", "is", null);
+        if (csErr) ({ data: cs } = await db.from("characters").select("id,name,home_location").not("persona", "is", null));
+        const { data: ss } = await db.from("character_state").select("character_id,location,current_task,updated_at");
+        return json({ people: (cs || []).map((c: { id: string; name: string; home_location: string; sex?: unknown }) => { const st = (ss || []).find((x) => x.character_id === c.id); return { id: c.id, name: c.name, home: c.home_location, where: st?.location || c.home_location, doing: st?.current_task || null, since: st?.updated_at || null, sex: c.sex || null }; }) });
       }
       const month = new Date(); month.setUTCDate(1); month.setUTCHours(0, 0, 0, 0);
       const [{ data }, { data: use }] = await Promise.all([
@@ -88,6 +94,7 @@ Deno.serve(async (req) => {
     if (!ok) return json({ error: "no" }, 401);
     const body = await req.json().catch(() => ({}));
     if (body.reflect) return json(await reflect());
+    const tz = safeTz(body.tz);
 
     const { data: chars } = await db.from("characters").select("id,name,persona,home_location").not("persona", "is", null);
     if (!chars || chars.length === 0) return json({ error: "no characters" }, 404);
@@ -103,7 +110,7 @@ Deno.serve(async (req) => {
     // 2-8 am with everyone asleep: let them sleep. No model call and no tick, so the morning tick
     // lives the whole night in one go (a few things, not a drama every two hours), and the bill
     // drops by a third. A note or force:true still runs it.
-    const hourLocal = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", hour12: false }).format(now)) % 24;
+    const hourLocal = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hour12: false }).format(now)) % 24;
     const asleepWord = /asleep|sleeping|in bed|out cold|crashed|dozed|passed out/i;
     const allAsleep = chars.every((c) => asleepWord.test(states?.find((s) => s.character_id === c.id)?.current_task || ""));
     if (!body.note && !body.force && hourLocal >= 2 && hourLocal < 8 && allAsleep) return json({ ok: true, slept: true, hours, hour_local: hourLocal });
@@ -121,7 +128,7 @@ ${c.persona}
 Where now: ${whereWord[st?.location || c.home_location] || st?.location}. Mood now: ${JSON.stringify(st?.mood || {})}. Needs now (0-1; energy high = rested, the others high = pressing): ${JSON.stringify(st?.needs || {})}. Last doing: ${st?.current_task || "unknown"}.
 How ${c.name} sees people: ${mine.join("; ") || "-"}
 ${c.name}'s latest memories, newest first:
-${(mem || []).map((m) => `- ${local(new Date(m.created_at))}: ${m.content}`).join("\n") || "- none"}`);
+${(mem || []).map((m) => `- ${local(new Date(m.created_at), tz)}: ${m.content}`).join("\n") || "- none"}`);
     }
 
     const system = `You are the off-screen life of a small, realistic world: a few people in San Antonio, Texas, whose lives go on when no one is visiting them. Live the stretch of time given, for each of them, truthfully to who they are, their jobs and hours, their moods and needs, and what has been happening to them. Ordinary days are mostly ordinary; now and then something small happens (a rough shift, a good meal, a bill, a call from family, a song stuck in his head). Don't invent big drama or new people with names unless it follows from their memories. Keep it grounded and specific.
@@ -129,11 +136,11 @@ ${(mem || []).map((m) => `- ${local(new Date(m.created_at))}: ${m.content}`).joi
 When their lives cross in this stretch (they work at the same bar; they're friends), write what passes between them: texts, a few words on a break, one coming over after close. Not every stretch - only if it fits the hours and how they feel about each other. If they talk, their history, banter and any tension carry on from their memories. They may mention the visitor (Brax) if he's on their mind, but he isn't there.${hasNumber.length ? ` ${hasNumber.join(" and ")} ${hasNumber.length > 1 ? "have" : "has"} Brax's number: one of them may text him during this stretch, in his own texting voice, if something in these hours would make him reach out or Brax has been on his mind (how they feel about him matters). Most stretches nobody does.` : ""}
 
 Respond ONLY with JSON:
-{"people": {"<name>": {"happened": [{"content": "first person, past tense, one thing that happened or that he did/felt, with when", "importance": 1-10}], "now": "what he's doing at the end of this stretch (asleep, at work, home on the sofa...)", "where": one of ${JSON.stringify(WHERE)} - where he physically is at the end of it (home means his own apartment; at the other's place only if he's actually there; the-bar during a shift), "mood": {"valence": -1..1, "energy": 0..1}, "needs": {"energy": 0..1, "hunger": 0..1, "social": 0..1, "intimacy": 0..1}}},
- "together": null | {"how": "texts" | "in person", "where": "...", "when": "...", "exchange": [{"who": "<name>", "text": "..."}], "takes": {"<name>": {"affection": -0.15..0.15, "trust": -0.15..0.15, "summary": "his one-line take on the other now"}}},
+{"people": {"<name>": {"happened": [{"content": "first person, past tense, one thing that happened or that he did/felt, with when", "importance": 1-10}], "now": "what he's doing at the end of this stretch (asleep, at work, home on the sofa...)", "where": one of ${JSON.stringify(WHERE)} - where he physically is at the end of it (home means his own apartment; at the other's place only if he's actually there; the-bar during a shift), "mood": {"valence": -1..1, "energy": 0..1}, "needs": {"energy": 0..1, "hunger": 0..1, "social": 0..1, "intimacy": 0..1}, "pleasure": {"desire": 0..1}, "came": false, "came_with": null}},
+ "together": null | {"how": "texts" | "in person", "where": "...", "when": "...", "intimacy": "what passed between them physically, or null", "exchange": [{"who": "<name>", "text": "..."}], "takes": {"<name>": {"affection": -0.15..0.15, "trust": -0.15..0.15, "summary": "his one-line take on the other now"}}},
  "texts_to_brax": {"<name>": "the one text he sends Brax, short, or null"} - usually all null}
-2-4 "happened" items per person. An exchange of 2-10 lines. Needs: where they end up after these hours, given sleep, food and company.`;
-    const user = `Time now: ${local(now)}. Live the ${hours.toFixed(1)} hours since ${local(since)}.${body.note ? `\nAlso: ${body.note}` : ""}\n\n${lines.join("\n\n")}`;
+2-4 "happened" items per person. An exchange of 2-10 lines. Needs and pleasure.desire: where they end up after these hours (sleep, release, food, company all move them).`;
+    const user = `Time now: ${local(now, tz)}. Live the ${hours.toFixed(1)} hours since ${local(since, tz)}.${body.note ? `\nAlso: ${body.note}` : ""}\n\n${lines.join("\n\n")}`;
 
     const k = Deno.env.get("ANTHROPIC_API_KEY"); if (!k) throw new Error("ANTHROPIC_API_KEY is not set");
     const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model: MODEL, max_tokens: 2500, system, messages: [{ role: "user", content: user }] }) });
@@ -151,7 +158,30 @@ Respond ONLY with JSON:
       for (const h of (P.happened || []).slice(0, 5)) if (h?.content) writes.push(mem(c.id, String(h.content), "action", h.importance, []));
       const st = states?.find((s) => s.character_id === c.id);
       const needs = { ...(st?.needs || {}) }; for (const n of ["energy", "hunger", "social", "intimacy"]) if (typeof P.needs?.[n] === "number") needs[n] = clamp(P.needs[n], 0, 1);
-      writes.push(db.from("character_state").upsert({ character_id: c.id, mood: P.mood || st?.mood, needs, needs_at: now.toISOString(), location: WHERE.includes(P.where) ? P.where : (st?.location || c.home_location), current_task: String(P.now || "").slice(0, 120), updated_at: now.toISOString() }));
+      if (typeof P.pleasure?.desire === "number") needs.pleasure = clamp(P.pleasure.desire, 0, 1);
+      if (P.came) {
+        needs.pleasure = clamp((needs.pleasure ?? 0.3) - 0.4, 0, 1);
+        writes.push(mem(c.id, `I came${P.came_with ? ` - with ${P.came_with}` : ""} - alone, or it crossed my mind and I took care of it.`, "action", 5, []));
+      }
+      const prevPleasure = st?.pleasure && typeof st.pleasure === "object" ? st.pleasure : {};
+      const pleasure = {
+        ...prevPleasure,
+        ...(typeof needs.pleasure === "number" ? { desire: needs.pleasure } : {}),
+        ...(P.came ? { phase: "released", partner: P.came_with || null, last_released_at: now.toISOString() } : {}),
+      };
+      // Guard against clobbering mood/current_task during an active visit (mind wrote recently)
+      const recentlyUpdated = st?.updated_at && (now.getTime() - new Date(st.updated_at).getTime() < 15 * 60e3);
+      const activeVisit = Boolean(body.active_visit) || (recentlyUpdated && !asleepWord.test(st?.current_task || ""));
+      writes.push(db.from("character_state").upsert({
+        character_id: c.id,
+        mood: activeVisit ? (st?.mood || P.mood) : (P.mood || st?.mood),
+        needs,
+        needs_at: now.toISOString(),
+        pleasure,
+        location: WHERE.includes(P.where) ? P.where : (st?.location || c.home_location),
+        current_task: activeVisit ? (st?.current_task || String(P.now || "").slice(0, 120)) : String(P.now || "").slice(0, 120),
+        updated_at: activeVisit ? (st?.updated_at || now.toISOString()) : now.toISOString(),
+      }));
     }
     const T = out.together;
     if (T && Array.isArray(T.exchange) && T.exchange.length) {
@@ -159,7 +189,7 @@ Respond ONLY with JSON:
       const script = T.exchange.slice(0, 10).map((l: { who: string; text: string }) => `${l.who}: "${l.text}"`).join(" / ");
       for (const c of who) {
         const others = who.filter((o) => o.id !== c.id);
-        writes.push(mem(c.id, `${T.how === "texts" ? "Texting with" : "Hung out with"} ${others.map((o) => o.name).join(", ")}${T.where ? ` (${T.where})` : ""}${T.when ? `, ${T.when}` : ""}: ${script}`, "dialogue", 4, others.map((o) => o.id)));
+        writes.push(mem(c.id, `${T.how === "texts" ? "Texting with" : "Hung out with"} ${others.map((o) => o.name).join(", ")}${T.where ? ` (${T.where})` : ""}${T.when ? `, ${T.when}` : ""}${T.intimacy ? ` (${T.intimacy})` : ""}: ${script}`, "dialogue", 4, others.map((o) => o.id)));
         const tk = T.takes?.[c.name];
         for (const o of others) {
           const rel = rels?.find((x) => x.owner_id === c.id && x.target_id === o.id);

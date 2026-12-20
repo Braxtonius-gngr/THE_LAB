@@ -29,15 +29,46 @@
   @media (pointer:coarse){#pad{display:block}}
   #mem{position:fixed;top:52px;right:10px;width:min(360px,80vw);max-height:50vh;overflow:auto;background:var(--panel);border-radius:12px;padding:10px 12px;font-size:12px;color:var(--dim);display:none;backdrop-filter:blur(6px)}
   #mem b{color:var(--ink)}
+  #bodypanel{position:fixed;top:52px;left:10px;width:min(300px,84vw);max-height:62vh;overflow:auto;background:var(--panel);border-radius:12px;padding:10px 12px;font-size:12px;color:var(--dim);display:none;backdrop-filter:blur(6px);z-index:6}
+  #bodypanel b{color:var(--ink)}
+  #bodypanel label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0}
+  #bodypanel input[type=range]{width:140px;padding:0;background:transparent;border:0}
+  #bodypanel .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  #bodypanel .chip{padding:5px 10px;font-size:12px;background:rgba(255,255,255,.1)}
+  #bodypanel .chip.gold{background:var(--gold);color:#1b1a18;font-weight:600}
   #hint{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);color:var(--dim);text-align:center;pointer-events:none;background:var(--panel);padding:12px 18px;border-radius:12px}
 </style></head><body>
 <div id="top">
   <a class="chip" href="../">← Lab</a>
   <button class="chip" id="leave">Leave</button>
   <button class="chip" id="memtoggle">Memories</button>
+  <button class="chip" id="bodytoggle" title="Player anatomy &amp; pleasure controls">Body</button>
   <button class="chip" id="musictoggle" title="Play him a song">🎵</button>
   <button class="chip on" id="voicetoggle" title="Hear them speak (tap to mute)">🔊</button>
   <span id="status">loading…</span>
+</div>
+<div id="bodypanel">
+  <b>Player body</b>
+  <label><span>Show anatomy</span><input type="checkbox" id="panat-on"></label>
+  <label><span>Length</span><input type="range" id="panat-len" min="15" max="95" value="58"></label>
+  <label><span>Girth</span><input type="range" id="panat-girth" min="15" max="95" value="40"></label>
+  <label><span>Gorge</span><input type="range" id="panat-gorge" min="0" max="100" value="0"></label>
+  <label><span>Uncut hood</span><input type="range" id="panat-hood" min="0" max="100" value="0"></label>
+  <label><span>Skin tone</span><input type="color" id="panat-tone" value="#c9937b"></label>
+  <div id="panat-state" style="margin-top:6px">arousal 0.05 · calm · strokes 0</div>
+  <div class="row">
+    <button class="chip" id="panat-stroke">Stroke</button>
+    <button class="chip gold" id="panat-climax">Climax / FX</button>
+  </div>
+  <hr style="border-color:#444;margin:10px 0 6px">
+  <b>Partner act</b>
+  <div class="row">
+    <button class="chip" id="act-oral-give">He gives oral</button>
+    <button class="chip" id="act-oral-recv">He receives oral</button>
+    <button class="chip" id="act-stop">Stop</button>
+    <button class="chip gold" id="act-climax">Partner climax</button>
+    <button class="chip" id="fx-clear">Clear fluid</button>
+  </div>
 </div>
 <div id="hint">Drag to look · WASD or the pad to move · type to talk</div>
 <div id="bubble"></div>
@@ -72,6 +103,7 @@ import { PLACES } from './places.mjs';
 import { wear } from './garments.mjs';
 import { deriveSeats, seatWords } from './seats.mjs';
 import { Face } from './face.mjs';
+import { Pleasure, EjaculateFX } from './pleasure.mjs';
 
 const isPhone = matchMedia('(pointer:coarse)').matches;
 const r = new THREE.WebGLRenderer({ antialias: true });
@@ -79,6 +111,7 @@ r.setPixelRatio(Math.min(devicePixelRatio, isPhone ? 2 : 1.5)); r.setSize(innerW
 r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.prepend(r.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0e0d0b);
+const ejacFx = new EjaculateFX({ scene, THREE });
 
 // ---------- the place (world/places.mjs): ?place=marco (default) or ?place=dante ----------
 const Q = new URLSearchParams(location.search), HR = new Date().getHours();
@@ -102,14 +135,80 @@ const SPOTS = PLACE.spots;
 
 // ---------- the player: a first-person camera on the floor ----------
 const cam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 50);
-const player = { pos: PLACE.playerStart.pos.clone(), yaw: PLACE.playerStart.yaw, pitch: 0 };   // in at the door, facing the room
+const player = { pos: PLACE.playerStart.pos.clone(), yaw: PLACE.playerStart.yaw, pitch: 0, anat: null, pleasure: null };   // in at the door, facing the room
 const EYE = 1.62;
-function placeCam() { cam.position.set(player.pos.x, EYE, player.pos.z); cam.rotation.set(0, 0, 0, 'YXZ'); cam.rotation.y = player.yaw; cam.rotation.x = player.pitch; }
+// first-person player anatomy rig (follows player.pos & player.yaw; visible when looking down)
+const playerRig = new THREE.Group();
+const playerHips = new THREE.Object3D();
+playerHips.name = 'Hips';
+playerRig.add(playerHips);
+scene.add(playerRig);
+const defaultPlayerCfg = { on: Q.has('player_anat'), length: 58, girth: 40, gorge: 0, hood: 0, tone: '#c9937b' };
+let playerAnatCfg = { ...defaultPlayerCfg };
+try {
+  const saved = JSON.parse(localStorage.getItem('lab.player.anatCfg') || 'null');
+  if (saved && typeof saved === 'object') playerAnatCfg = { ...playerAnatCfg, ...saved, on: Q.has('player_anat') ? true : Boolean(saved.on) };
+} catch (_) { /* defaults */ }
+const savePlayerCfg = () => { try { localStorage.setItem('lab.player.anatCfg', JSON.stringify(playerAnatCfg)); } catch (_) { /* fine */ } };
+function setPlayerAnat(on) {
+  playerAnatCfg.on = Boolean(on);
+  savePlayerCfg();
+  if (playerAnatCfg.on && !player.anat) {
+    player.anat = attachAnatomy(playerRig, {
+      bone: 'Hips',
+      root: [0, 0.90, -0.10],
+      facing: -1, // lab anatomy faces -Z, matching Three.js camera forward
+      tone: playerAnatCfg.tone,
+      stiff: 0.15,
+      base: {
+        sizePouch: 1,
+        sizeLobe: 1.02,
+        length: playerAnatCfg.length,
+        girth: playerAnatCfg.girth,
+        depth: 22,
+        fullnessL: 78,
+        fullnessR: 75,
+        hangL: 48,
+        hangR: 38,
+        hood: playerAnatCfg.hood,
+        gorge: playerAnatCfg.gorge,
+      },
+    }, {}, { seed: 'player' });
+    player.anat.rebuild({
+      length: playerAnatCfg.length,
+      girth: playerAnatCfg.girth,
+      hood: playerAnatCfg.hood,
+      gorge: playerAnatCfg.gorge,
+    });
+    if (player.pleasure) player.pleasure.anat = player.anat;
+  }
+  if (player.anat) player.anat.setVisible(playerAnatCfg.on);
+}
+player.pleasure = new Pleasure({
+  name: 'Player',
+  sex: { gender: 'male', orientation: 'bi', penetrative: true, receptive: { vaginal: false, anal: true }, openness: 0.7 },
+  anat: null,
+  onEvent: (type) => {
+    if (type === 'orgasm') {
+      const origin = () => player.anat
+        ? player.anat.tipWorld(new THREE.Vector3(), new THREE.Vector3())
+        : { pos: new THREE.Vector3(player.pos.x, 0.90, player.pos.z), dir: new THREE.Vector3(-Math.sin(player.yaw), 0.15, -Math.cos(player.yaw)) };
+      ejacFx.trigger(origin, { pulses: 6, power: 1.05 });
+    }
+  },
+  onSound: () => {},
+});
+player.pleasure.setMuted(!voice.on);
+if (playerAnatCfg.on) setPlayerAnat(true);
+function placeCam() {
+  cam.position.set(player.pos.x, EYE, player.pos.z); cam.rotation.set(0, 0, 0, 'YXZ'); cam.rotation.y = player.yaw; cam.rotation.x = player.pitch;
+  playerRig.position.set(player.pos.x, 0, player.pos.z); playerRig.rotation.y = player.yaw;
+}
 const keys = {}; addEventListener('keydown', e => { if (e.target.tagName !== 'INPUT') keys[e.key.toLowerCase()] = true; }); addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
 let drag = null, padV = { x: 0, y: 0 };
 const pad = document.getElementById('pad'), knob = document.getElementById('knob');
 r.domElement.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; r.domElement.setPointerCapture(e.pointerId); document.getElementById('hint').style.display = 'none'; });
-r.domElement.addEventListener('pointermove', e => { if (!drag || drag.id !== e.pointerId) return; player.yaw -= (e.clientX - drag.x) * 0.004; player.pitch = THREE.MathUtils.clamp(player.pitch - (e.clientY - drag.y) * 0.003, -0.9, 0.9); drag.x = e.clientX; drag.y = e.clientY; });
+r.domElement.addEventListener('pointermove', e => { if (!drag || drag.id !== e.pointerId) return; player.yaw -= (e.clientX - drag.x) * 0.004; player.pitch = THREE.MathUtils.clamp(player.pitch - (e.clientY - drag.y) * 0.003, -1.35, 0.9); drag.x = e.clientX; drag.y = e.clientY; });
 r.domElement.addEventListener('pointerup', e => { if (drag && drag.id === e.pointerId) drag = null; });
 let padId = null;
 pad.addEventListener('pointerdown', e => { padId = e.pointerId; pad.setPointerCapture(e.pointerId); padMove(e); });
@@ -126,7 +225,7 @@ function movePlayer(dt) {
   player.pos.addScaledVector(fwd, fx * sp).addScaledVector(right, sx * sp);
   player.pos.x = THREE.MathUtils.clamp(player.pos.x, -W / 2 + 0.3, W / 2 - 0.3); player.pos.z = THREE.MathUtils.clamp(player.pos.z, -D / 2 + 0.3, D / 2 - 0.3);
   // keep a little personal space from Marco
-  for (const R of RES) { const d = player.pos.distanceTo(R.model.position); if (d < 0.55) player.pos.sub(R.model.position).setLength(0.55).add(R.model.position); }
+  for (const R of RES) { const d = player.pos.distanceTo(R.model.position); if (d < 0.55 && !R.pleasure?.inAct) player.pos.sub(R.model.position).setLength(0.55).add(R.model.position); }
 }
 addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
 
@@ -187,6 +286,25 @@ async function resident({ key, name, model, bodySpec, seed, outfitFor, place, is
   const anat = attachAnatomy(model, bodySpec.anatomy, {}, { seed });
   reflex.nav = nav;
   const R = { key, name, model, reflex, anat, face, mind: new Mind(CHARACTERS[key], { location: PLACE.location }), place, outfit: null, worn: [], dressing: 0, needs: null, head: reflex.bone('Head') };
+  const initialSex = WORLD.people.find(p => KEYS[p.name] === key)?.sex || {};
+  R.pleasure = new Pleasure({
+    name,
+    sex: initialSex,
+    anat,
+    onEvent: (type) => {
+      if (type === 'orgasm') {
+        R._came = true;
+        R.face?.express?.('jawOpen', 0.9, 1.6);
+        R.reflex?.gesture('shake', 0.8);
+        ejacFx.trigger(
+          (p, d) => R.anat.tipWorld(p, d),
+          { pulses: 6, power: 1.0, onPulse: () => { R.reflex?.gesture('shake', 0.3); } },
+        );
+      }
+    },
+    onSound: () => {},
+  });
+  R.pleasure.setMuted(!voice.on);
   R.OUTFITS = { Nude: [] };
   for (const o of wardrobe.outfits) if (o.items.every(id => (wardrobe.garments.find(g => g.id === id)?.bodies || []).includes(bodySpec.id))) R.OUTFITS[o.name] = o.items;
   R.comfort = () => Math.max(0, Math.min(1, Math.abs(WARM[R.outfit] ?? 0) / 3));
@@ -245,7 +363,38 @@ async function arrive(key, { model = null, atDoor = false } = {}) {
   RES.push(R); return R;
 }
 // someone goes: walks out the door and is gone; the others see it
+const VALID_WHERE = ['marco-apartment', 'dante-apartment', 'the-bar', 'out'];
+function startAct(R, a) {
+  stopAct(R);
+  const mode = a.mode === 'oral' ? 'fellatio' : a.mode;
+  const role = a.role === 'give' ? 'give' : 'receive';
+  const isOral = mode === 'fellatio';
+  const standing = a.position === 'counter' || a.position === 'standing';
+  const kneeling = isOral && role === 'give';
+  R.reflex.clear();
+  if (kneeling) {
+    // if going down on player, face the player first
+    if (a.partner === 'player') R.reflex.turnTo(player.pos);
+    R.reflex.do({ type: 'kneel' });
+  } else {
+    R.reflex.do({ type: standing ? 'lean_counter' : isOral && a.position === 'sofa' ? 'sit' : 'lie_down' });
+  }
+  const delayMs = kneeling ? 900 : 2600;
+  R._actTimer = setTimeout(() => {
+    R._actTimer = null;
+    if (R.leaving) return;
+    const started = R.pleasure?.startAct({ mode, role, position: a.position || (kneeling ? 'kneeling' : 'bed'), pace: a.pace || 'steady', partner: a.partner || 'player' });
+    if (started) R.basePos = R.model.position.clone(); // thrust / head bob applied around here
+  }, delayMs);
+}
+function stopAct(R) {
+  if (R._actTimer) { clearTimeout(R._actTimer); R._actTimer = null; }
+  if (R.reflex?.hold === 'kneel') R.reflex.hold = null;
+  R.pleasure?.stopAct();
+  if (R.basePos) { R.model.position.copy(R.basePos); R.basePos = null; }
+}
 function depart(R, why) {
+  stopAct(R);
   R.leaving = true; R.reflex.clear(); R.reflex.hold = null; R.reflex.lookAt(null);
   R.reflex._standThen(() => R.reflex.walkTo(SPOTS.door, () => {
     say('sys', `${R.name} leaves${why ? ` (${why})` : ''}`); scene.remove(R.model); R.worn.forEach(w => w.remove()); RES.splice(RES.indexOf(R), 1);
@@ -272,16 +421,19 @@ function placeBubble() {
   const behind = _hp.z > 1; bubble.style.left = ((_hp.x + 1) / 2 * innerWidth) + 'px'; bubble.style.top = ((1 - _hp.y) / 2 * innerHeight) + 'px'; bubble.style.opacity = behind ? 0 : 1;
 }
 function sceneState(R) {
-  return { time: timeOfDay(), hour: HR, comfort: +R.comfort().toFixed(2), player_distance_m: +player.pos.distanceTo(R.model.position).toFixed(2), spots: Object.keys(SPOTS), seats: SEAT_WORDS, wearing: R.outfit, wardrobe: Object.keys(R.OUTFITS),
+  const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return 'America/Chicago'; } })();
+  return { time: timeOfDay(), hour: HR, tz, comfort: +R.comfort().toFixed(2), player_distance_m: +player.pos.distanceTo(R.model.position).toFixed(2), spots: Object.keys(SPOTS), seats: SEAT_WORDS, wearing: R.outfit, wardrobe: Object.keys(R.OUTFITS),
+    pleasure: R.pleasure ? { desire: +R.pleasure.desire.toFixed(2), arousal: +R.pleasure.arousal.toFixed(2), phase: R.pleasure.phase, in_act: R.pleasure.inAct, mode: R.pleasure.act?.mode || null, role: R.pleasure.act?.role || null, position: R.pleasure.act?.position || null, partner: R.pleasure.act?.partner || null, pace: R.pleasure.act?.pace || null, strokes: R.pleasure.strokes } : null,
     ...(R.place ? { place: R.place } : {}),
     others: RES.filter(o => o !== R).map(o => ({ id: CHARACTERS[o.key], name: o.name, wearing: o.outfit, distance_m: +o.model.position.distanceTo(R.model.position).toFixed(1) })) };
 }
 function showMemories(R, d) {
   if (!d) return;
   R.needs = d.needs || R.needs; R.anat.setWarmth?.(R.warmth()); R.face.setMood(d.mood);
-  const bar = (k, v, inv) => { const x = inv ? 1 - v : v; return `<span style="display:inline-block;width:70px">${k}</span><span style="display:inline-block;width:90px;height:7px;background:#333;border-radius:4px;vertical-align:middle"><span style="display:block;height:7px;width:${Math.round(x * 90)}px;border-radius:4px;background:${x > 0.66 ? '#d9534f' : x > 0.4 ? '#d8b25a' : '#6c6'}"></span></span>`; };
-  const needsHtml = d.needs ? `<b>${R.name}'s needs</b> <i>(bar = how pressing)</i><br>` + bar('tired', d.needs.energy, true) + '<br>' + bar('hunger', d.needs.hunger) + '<br>' + bar('company', d.needs.social) + '<br>' + bar('closeness', d.needs.intimacy) + '<br>' + bar('discomfort', d.needs.comfort) + '<br>' : '';
-  memLive.innerHTML = needsHtml + `<b>model</b> ${d.model || ''}${d.salvaged ? ' <i>(reply was cut short; line salvaged)</i>' : ''}<br><b>mood</b> ${JSON.stringify(d.mood)}<br><b>remembered now</b> ${d.memory && d.memory.content ? `(${d.memory.importance}) ${d.memory.content}` : '–'}<br><b>recalled</b><br>` + (d.recalled || []).map(m => `· ${m.content} <i>(${m.when})</i>`).join('<br>');
+  const bar = (k, v, inv) => { const x = Math.max(0, Math.min(1, inv ? 1 - v : v)); return `<span style="display:inline-block;width:70px">${k}</span><span style="display:inline-block;width:90px;height:7px;background:#333;border-radius:4px;vertical-align:middle"><span style="display:block;height:7px;width:${Math.round(x * 90)}px;border-radius:4px;background:${x > 0.66 ? '#d9534f' : x > 0.4 ? '#d8b25a' : '#6c6'}"></span></span>`; };
+  const needsHtml = d.needs ? `<b>${R.name}'s needs</b> <i>(bar = how pressing)</i><br>` + bar('tired', d.needs.energy, true) + '<br>' + bar('hunger', d.needs.hunger) + '<br>' + bar('company', d.needs.social) + '<br>' + bar('closeness', d.needs.intimacy) + '<br>' + (d.needs.pleasure != null ? bar('desire', d.needs.pleasure) + '<br>' : '') + bar('discomfort', d.needs.comfort) + '<br>' : '';
+  const pleHtml = R.pleasure ? `<b>scene.pleasure</b> ${JSON.stringify({ desire: +R.pleasure.desire.toFixed(2), arousal: +R.pleasure.arousal.toFixed(2), phase: R.pleasure.phase, in_act: R.pleasure.inAct, strokes: R.pleasure.strokes })}<br>` : '';
+  memLive.innerHTML = needsHtml + pleHtml + `<b>model</b> ${d.model || ''}${d.salvaged ? ' <i>(reply was cut short; line salvaged)</i>' : ''}<br><b>mood</b> ${JSON.stringify(d.mood)}<br><b>remembered now</b> ${d.memory && d.memory.content ? `(${d.memory.importance}) ${d.memory.content}` : '–'}<br><b>recalled</b><br>` + (d.recalled || []).map(m => `· ${m.content} <i>(${m.when})</i>`).join('<br>');
 }
 // one mind's turn; what it says, everyone else in the room hears (and remembers). `d.to` is who
 // the line is for: the visitor, or the other one by name - he looks at whoever that is.
@@ -290,12 +442,31 @@ async function talk(opts, R = RES[0]) {
   if (!R) return null;
   status.textContent = `${R.name} is thinking…`;
   try {
-    const { song, who_moved, ...rest } = opts; const d = await R.mind.send({ ...rest, scene: { ...sceneState(R), ...(song ? { song } : {}), ...(who_moved ? { who_moved } : {}) } });
+    const { song, who_moved, scene: sceneExtra, ...rest } = opts;
+    const d = await R.mind.send({ ...rest, scene: { ...sceneState(R), ...(sceneExtra || {}), ...(song ? { song } : {}), ...(who_moved ? { who_moved } : {}) } });
     if (!d) return null;
+    if (d.needs?.pleasure != null) R.pleasure?.setDesire(d.needs.pleasure);
+    if (d.sex && R.pleasure) R.pleasure.sex = d.sex;
     const target = d.to && d.to !== 'player' ? RES.find(o => o.name === d.to) || null : null;
     R.reflex.clear();
     if (R.reflex.posture !== 'lie') { R.reflex.lookAt(target ? target.head.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(player.pos.x, EYE - 0.05, player.pos.z)); if (d.say) R.lookHold = performance.now() + 1500 + d.say.length * 55; }
-    for (const a of d.actions || []) { if (a.type === 'go') { setTimeout(() => depart(R, a.why), 2500 + (d.say ? d.say.length * 55 : 0)); continue; } R.reflex.do(a); }
+    for (const a of d.actions || []) {
+      if (a.type === 'go') {
+        if (!VALID_WHERE.includes(a.where || '')) { console.warn('[apartment] ignored invalid go.where:', a.where); continue; }
+        setTimeout(() => depart(R, a.why), 2500 + (d.say ? d.say.length * 55 : 0));
+        continue;
+      }
+      if (a.type === 'touch' || a.type === 'kiss') {
+        if (a.type === 'kiss') R.pleasure?.kiss(0.6);
+        else R.pleasure?.touch(a.where || 'hip', 0.6);
+        R.reflex.do(a.type === 'kiss' ? { type: 'gesture', name: 'nod' } : a);
+        continue;
+      }
+      if (a.type === 'stroke') { R.pleasure?.stroke(0.6); R.reflex.do({ type: 'gesture', name: 'head' }); continue; }
+      if (a.type === 'intercourse') { startAct(R, a); continue; }
+      if (a.type === 'stop') { stopAct(R); continue; }
+      R.reflex.do(a);
+    }
     if (d.say) {
       lastLine = performance.now();
       say('him', `${R.name}${target ? ` (to ${target.name})` : ''}: ${d.say}`); showBubble(R, d.say); bubbleUntil += 1e6; voice.speak(R.key, d.say, { onEnd: () => { bubbleUntil = performance.now() + 1200; } });
@@ -348,8 +519,62 @@ document.getElementById('leave').onclick = async () => { if (RES.some(R => R.min
 document.getElementById('memtoggle').onclick = e => { memEl.style.display = memEl.style.display === 'block' ? 'none' : 'block'; e.target.classList.toggle('on'); };
 // voice: on by default (remembered per device); the mic fills the box and sends when you stop talking
 try { voice.on = localStorage.getItem('lab.voice') !== 'off'; } catch (_) { /* default on */ }
+player.pleasure?.setMuted(!voice.on);
 const vt = document.getElementById('voicetoggle'); vt.classList.toggle('on', voice.on); vt.textContent = voice.on ? '🔊' : '🔇';
-vt.onclick = () => { voice.on = !voice.on; vt.classList.toggle('on', voice.on); vt.textContent = voice.on ? '🔊' : '🔇'; if (!voice.on) voice.stop(); try { localStorage.setItem('lab.voice', voice.on ? 'on' : 'off'); } catch (_) { /* fine */ } };
+vt.onclick = () => { voice.on = !voice.on; vt.classList.toggle('on', voice.on); vt.textContent = voice.on ? '🔊' : '🔇'; RES.forEach(R => R.pleasure?.setMuted(!voice.on)); player.pleasure?.setMuted(!voice.on); if (!voice.on) voice.stop(); try { localStorage.setItem('lab.voice', voice.on ? 'on' : 'off'); } catch (_) { /* fine */ } };
+// player body / anatomy / pleasure panel
+const bodyEl = document.getElementById('bodypanel');
+const bodyBtn = document.getElementById('bodytoggle');
+const panatOn = document.getElementById('panat-on');
+const panatLen = document.getElementById('panat-len');
+const panatGirth = document.getElementById('panat-girth');
+const panatGorge = document.getElementById('panat-gorge');
+const panatHood = document.getElementById('panat-hood');
+const panatTone = document.getElementById('panat-tone');
+const panatState = document.getElementById('panat-state');
+panatOn.checked = Boolean(playerAnatCfg.on);
+panatLen.value = playerAnatCfg.length;
+panatGirth.value = playerAnatCfg.girth;
+panatGorge.value = playerAnatCfg.gorge;
+panatHood.value = playerAnatCfg.hood;
+panatTone.value = playerAnatCfg.tone;
+bodyBtn.onclick = () => {
+  const open = bodyEl.style.display !== 'block';
+  bodyEl.style.display = open ? 'block' : 'none';
+  bodyBtn.classList.toggle('on', open);
+};
+panatOn.onchange = () => setPlayerAnat(panatOn.checked);
+const rebuildPlayerAnat = (patch) => {
+  Object.assign(playerAnatCfg, patch);
+  savePlayerCfg();
+  if (player.anat) player.anat.rebuild(patch);
+};
+panatLen.oninput = () => rebuildPlayerAnat({ length: +panatLen.value });
+panatGirth.oninput = () => rebuildPlayerAnat({ girth: +panatGirth.value });
+panatHood.oninput = () => rebuildPlayerAnat({ hood: +panatHood.value });
+panatGorge.oninput = () => {
+  const v = +panatGorge.value;
+  if (player.pleasure) { player.pleasure.arousal = Math.max(0.05, v / 100); player.pleasure.gorgeNow = v; player.pleasure.gorgeTo = v; }
+  rebuildPlayerAnat({ gorge: v });
+};
+panatTone.oninput = () => {
+  playerAnatCfg.tone = panatTone.value;
+  savePlayerCfg();
+  if (player.anat?.material) player.anat.material.color.set(panatTone.value);
+};
+document.getElementById('panat-stroke').onclick = () => {
+  if (!playerAnatCfg.on) { panatOn.checked = true; setPlayerAnat(true); }
+  player.pleasure.stroke(0.95);
+};
+document.getElementById('panat-climax').onclick = () => {
+  if (!playerAnatCfg.on) { panatOn.checked = true; setPlayerAnat(true); }
+  player.pleasure.climax();
+};
+document.getElementById('act-oral-give').onclick = () => { const R = addressee() || RES[0]; if (R) startAct(R, { mode: 'fellatio', role: 'give', position: 'kneeling', pace: 'steady', partner: 'player' }); };
+document.getElementById('act-oral-recv').onclick = () => { const R = addressee() || RES[0]; if (R) startAct(R, { mode: 'fellatio', role: 'receive', position: 'standing', pace: 'steady', partner: 'player' }); };
+document.getElementById('act-stop').onclick = () => RES.forEach(R => stopAct(R));
+document.getElementById('act-climax').onclick = () => { const R = addressee() || RES[0]; if (R?.pleasure) R.pleasure.climax(); };
+document.getElementById('fx-clear').onclick = () => ejacFx.clear();
 const mic = document.getElementById('mic'), sayBox = document.getElementById('say');
 if (!ears.available) mic.style.display = 'none';
 mic.onclick = () => {
@@ -401,27 +626,74 @@ document.getElementById('songplay').onclick = async () => {
   } catch (e) { songState.textContent = 'could not play that file'; }
 };
 document.getElementById('songstop').onclick = () => listener.cut();
-window.__world = { bassSound, listener, voice, nav, get marco() { return RES[0]?.model; }, get reflex() { return RES[0]?.reflex; }, get mind() { return RES[0]?.mind; }, player, talk, SPOTS, SEATS, props, RES, arrive, depart, WORLD };
+window.__world = { bassSound, listener, voice, nav, ejacFx, setPlayerAnat, startAct, stopAct, get marco() { return RES[0]?.model; }, get reflex() { return RES[0]?.reflex; }, get mind() { return RES[0]?.mind; }, player, talk, SPOTS, SEATS, props, RES, arrive, depart, WORLD };
 const _f = new THREE.Vector3(), _s = new THREE.Vector3();
 // the bass in his lap: forward/side/up from his hips' spot, turned with him, tilted by roll
 function placeBass(o, m, P) { const y = m.rotation.y; _f.set(Math.sin(y), 0, Math.cos(y)); _s.set(Math.cos(y), 0, -Math.sin(y)); o.position.copy(m.position).addScaledVector(_f, P.fwd).addScaledVector(_s, P.side); o.position.y = P.y; o.rotation.set(0, y + P.yaw, P.roll, 'YXZ'); }
 
+function stepPleasure(R, dt) {
+  const pl = R.pleasure;
+  if (!pl) return;
+  pl.update(dt);
+  if (pl.act && R.basePos) {
+    const facing = new THREE.Vector3(Math.sin(R.model.rotation.y), 0, Math.cos(R.model.rotation.y));
+    const oralGive = (pl.act.mode === 'fellatio' || pl.act.mode === 'oral') && pl.act.role === 'give';
+    R.model.position.copy(R.basePos).addScaledVector(facing, oralGive ? pl.headOffset : pl.thrustOffset);
+    if (oralGive) {
+      R.model.position.y -= 0.34;
+      const head = R.reflex.bone('Head');
+      if (head) head.rotation.x += pl.headBob;
+      if (R.face?.rig?.rigged) {
+        const rig = R.face.rig;
+        rig.target.jawOpen = Math.max(rig.target.jawOpen || 0, pl.mouthOpen);
+        rig.target.mouthFunnel = Math.max(rig.target.mouthFunnel || 0, pl.mouthOpen * 0.65);
+        for (const id of ['jawOpen', 'mouthFunnel']) {
+          const slots = rig.index.get(id);
+          if (slots) for (const s of slots) s.mesh.morphTargetInfluences[s.i] = rig.target[id];
+        }
+      }
+    } else {
+      const hip = R.reflex.bone('Hips');
+      if (hip) hip.rotation.x += pl.thrustRoll;
+    }
+  } else if (R.basePos) {
+    R.model.position.copy(R.basePos);
+    R.basePos = null;
+  }
+  if (R._came) { // one afterglow turn per release
+    R._came = false;
+    const asp = { in_act: false, just_released: true, mode: pl.lastMode, role: pl.lastRole, partner: pl.lastPartner, how: 'It was good.' };
+    setTimeout(() => { if (!R.mind.busy && !R.leaving) talk({ event: 'afterglow', scene: { pleasure: asp } }, R); }, 3200);
+  }
+}
+
 // ---------- loop ----------
-let last = performance.now(); status.textContent = 'you arrive';
+let last = performance.now(), _uiT = 0; status.textContent = 'you arrive';
 r.setAnimationLoop(now => {
   const dt = Math.min((now - last) / 1000, 0.05); last = now;
   movePlayer(dt); placeCam();
   const eye = new THREE.Vector3(player.pos.x, EYE - 0.05, player.pos.z);
   // he keeps an eye on you when you're close, otherwise on what he's doing
   listener.update(); bassSound.update();
+  if (player.pleasure) player.pleasure.update(dt);
+  if (player.anat && playerAnatCfg.on) player.anat.update(dt);
+  ejacFx.update(dt);
+  _uiT += dt;
+  if (_uiT >= 0.25 && bodyEl.style.display === 'block' && player.pleasure) {
+    _uiT = 0;
+    const pp = player.pleasure;
+    panatState.textContent = `arousal ${pp.arousal.toFixed(2)} · ${pp.phase} · strokes ${pp.strokes} · gorge ${Math.round(pp.gorgeNow)}`;
+    if (document.activeElement !== panatGorge) panatGorge.value = Math.round(pp.gorgeNow);
+  }
   for (const R of RES) {
     const rf = R.reflex;
     const other = RES.find(o => o !== R), otherHead = other ? other.head.getWorldPosition(R._oh || (R._oh = new THREE.Vector3())) : null;
-    if (R.lookHold && performance.now() < R.lookHold) { rf.update(dt, { player: eye, other: otherHead, spots: SPOTS }); const sp0 = voice.spoken(); R.face.update(dt, { spoken: sp0 && sp0.key === R.key ? sp0 : null }); R.anat.update(dt); continue; }
+    if (R.lookHold && performance.now() < R.lookHold) { rf.update(dt, { player: eye, other: otherHead, spots: SPOTS }); const sp0 = voice.spoken(); R.face.update(dt, { spoken: sp0 && sp0.key === R.key ? sp0 : null }); R.anat.update(dt); stepPleasure(R, dt); continue; }
     if (!rf.busy && rf.posture !== 'lie') rf.lookAt(player.pos.distanceTo(R.model.position) < 3.2 ? eye : otherHead);
     rf.update(dt, { player: eye, other: otherHead, spots: SPOTS });
     const sp = voice.spoken(); R.face.listening = ears.listening; R.face.update(dt, { spoken: sp && sp.key === R.key ? sp : null });
     R.anat.update(dt);
+    stepPleasure(R, dt);
     if (R.bassOn && bass) placeBass(bass, R.model, POSES.play_bass.prop);
   }
   placeBubble();

@@ -49,7 +49,7 @@ async function think(stable: string, moment: string, messages: { role: string; c
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: MODEL, max_tokens: 1200, system, messages }),
+    body: JSON.stringify({ model: MODEL, max_tokens: 2048, system, messages }),
   });
   if (!r.ok) throw new Error(`model ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const d = await r.json();
@@ -58,8 +58,13 @@ async function think(stable: string, moment: string, messages: { role: string; c
   supabase.from("api_usage").insert({ fn: "mind", model: MODEL, input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_read_tokens: u.cache_read_input_tokens || 0, cache_write_tokens: u.cache_creation_input_tokens || 0 }).then(() => {});
   const text = (d.content || []).map((c: { text?: string }) => c.text || "").join("");
   const m = text.match(/\{[\s\S]*\}/);
-  if (!m) return { say: text.trim(), actions: [], mood: null, memory: null, relationship: null };
-  try { return JSON.parse(m[0]); } catch { /* fall through */ }
+  if (!m) {
+    if (d.stop_reason === "max_tokens") console.warn("[mind] truncated reply with no JSON block; stop_reason=max_tokens", { output_tokens: u.output_tokens || 0 });
+    return { say: text.trim(), actions: [], mood: null, memory: null, relationship: null };
+  }
+  try { return JSON.parse(m[0]); } catch (err) {
+    console.warn("[mind] JSON parse failed; salvaging say", { stop_reason: d.stop_reason || null, output_tokens: u.output_tokens || 0, error: String((err as Error).message || err) });
+  }
   // broken or truncated JSON: salvage the line he was going to say rather than speaking the JSON
   const say = text.match(/"say"\s*:\s*"((?:[^"\\]|\\.)*)"/);
   let mood = null; const mm = text.match(/"mood"\s*:\s*(\{[^}]*\})/); if (mm) { try { mood = JSON.parse(mm[1]); } catch { /* ignore */ } }
@@ -67,10 +72,11 @@ async function think(stable: string, moment: string, messages: { role: string; c
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const VALID_WHERE = ["marco-apartment", "dante-apartment", "the-bar", "out"];
 
 // ---- needs: drift since they were last saved, by the hour of his day (a bartender: asleep about 4-11) ----
-type Needs = { energy: number; hunger: number; social: number; intimacy: number; comfort: number };
-const NEED0: Needs = { energy: 0.7, hunger: 0.3, social: 0.4, intimacy: 0.4, comfort: 0.2 };
+type Needs = { energy: number; hunger: number; social: number; intimacy: number; comfort: number; pleasure: number };
+const NEED0: Needs = { energy: 0.7, hunger: 0.3, social: 0.4, intimacy: 0.4, comfort: 0.2, pleasure: 0.3 };
 function drift(n: Needs, fromIso: string | null, hourNow: number): Needs {
   const out: Needs = { ...NEED0 }; for (const k of Object.keys(NEED0) as (keyof Needs)[]) if (n && typeof n[k] === "number") out[k] = n[k];
   let h = Math.min(72, Math.max(0, (Date.now() - new Date(fromIso || Date.now()).getTime()) / 3.6e6));
@@ -82,6 +88,7 @@ function drift(n: Needs, fromIso: string | null, hourNow: number): Needs {
     out.social = clamp(out.social + 0.03 * step, 0, 1);       // alone: wants company more
     out.intimacy = clamp(out.intimacy + 0.012 * step, 0, 1);  // closeness: slow
     out.comfort = clamp(out.comfort - 0.1 * step, 0, 1);      // discomfort fades on its own
+    out.pleasure = clamp(out.pleasure + (asleep ? 0.004 : 0.011) * step, 0, 1); // desire builds slowly
   }
   return out;
 }
@@ -90,6 +97,7 @@ const word = (k: string, v: number) => {
   if (k === "hunger") return v > 0.75 ? "starving" : v > 0.5 ? "hungry" : v > 0.3 ? "could eat" : "full";
   if (k === "social") return v > 0.7 ? "lonely, craving company" : v > 0.4 ? "open to company" : v > 0.15 ? "content" : "peopled out, wants to be alone";
   if (k === "intimacy") return v > 0.7 ? "missing closeness - affection, touch, someone who knows him" : v > 0.45 ? "would like some closeness" : "fine on closeness";
+  if (k === "pleasure") return v > 0.75 ? "hard, hardly thinking straight" : v > 0.5 ? "wanting - body awake, attention gone somewhere else" : v > 0.28 ? "a little turned on, aware of his own body" : "cool, easy about his body";
   return v > 0.6 ? "uncomfortable (too warm/cold or dressed wrong for it)" : v > 0.3 ? "a little uncomfortable" : "comfortable";
 };
 // a song the visitor played him: what the page heard, in words, plus anything they gave him
@@ -183,10 +191,24 @@ Deno.serve(async (req) => {
     const memLines = (recalled || []).map((m: { content: string; created_at: string; kind: string }) => `- (${ago(m.created_at)}, ${m.kind}) ${m.content}`).join("\n");
     const { count: past } = await supabase.from("sessions").select("id", { count: "exact", head: true }).contains("attendees", [player_id]).neq("kind", "text");
     const visits = (past || 0) + (session_id || texting ? 0 : 1);   // this visit counts, once (a text thread isn't a visit)
-    const hourNow = Number(scene.hour ?? new Date().getUTCHours() - 6);
+    const tz = (() => {
+      if (typeof scene.tz !== "string" || !scene.tz) return "America/Chicago";
+      try { Intl.DateTimeFormat("en-US", { timeZone: scene.tz }); return scene.tz; } catch { return "America/Chicago"; }
+    })();
+    const fallbackHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hour12: false }).format(new Date())) % 24;
+    const hourNow = Number(scene.hour ?? fallbackHour);
     const needs = drift(state?.needs || NEED0, state?.needs_at || null, ((hourNow % 24) + 24) % 24);
     if (scene.comfort != null) needs.comfort = clamp(Number(scene.comfort), 0, 1);
     const needLine = (Object.keys(NEED0) as (keyof Needs)[]).map(k => `${k}: ${word(k, needs[k])}`).join("; ");
+    // the body's live state: the page sends what's actually happening in the room
+    const sp = scene.pleasure || {};
+    const bodyLine = sp.in_act
+      ? sp.mode === "fellatio" || sp.mode === "oral"
+        ? `Your body is right in it: ${sp.role === "give" ? `going down on ${sp.partner === "player" ? who : sp.partner || "someone"}` : `${sp.partner === "player" ? who : sp.partner || "someone"} is going down on you`}${sp.position ? ` (${sp.position})` : ""}. Desire ${word("pleasure", needs.pleasure)}; you're ${sp.arousal > 0.85 ? "near the edge" : sp.arousal > 0.6 ? "well into it" : "building"}${sp.strokes ? `, ${sp.strokes} strokes in` : ""}. Let it show.`
+        : `Your body is right in it: ${sp.mode || "intercourse"}, ${sp.position || ""}, ${sp.partner === "player" ? `with ${who}` : `with ${sp.partner || "someone"}`}. Desire ${word("pleasure", needs.pleasure)}; you're ${sp.arousal > 0.85 ? "near the edge" : sp.arousal > 0.6 ? "well into it" : "building"}${sp.strokes ? `, ${sp.strokes} strokes in` : ""}. Let it show.`
+      : sp.just_released
+        ? `You just came${sp.mode ? ` (${sp.mode})` : ""} - spent, shaky, the good kind of empty. Not ready for another yet.`
+        : `Your body: ${word("pleasure", needs.pleasure)}.${sp.phase === "released" ? " Still coming down from it." : ""}`;
 
     const situation = texting
       ? `You're texting on your phone with ${who}${knowsName ? "" : " - a number you don't have saved"}. You're not together. Right now you're ${doing(state?.current_task) || `at home (${me.home_location || "your apartment"})`}. Time: ${scene.time || "evening"}.
@@ -206,7 +228,8 @@ Respond ONLY with JSON, no prose around it:
  "mood": {"valence": -1..1, "energy": 0..1},
  "memory": {"content": "one thing worth remembering from this moment, in first person, or null", "importance": 1-10},
  "needs": {"energy": -0.3..0.3, "hunger": -1..0.2, "social": -0.3..0.3, "intimacy": -0.3..0.2} - how this moment changed them (eating drops hunger; good company drops social, wears it thin when you're peopled out; real warmth or affection eases intimacy),
- "relationship": {"affection": -0.2..0.2, "trust": -0.2..0.2, "familiarity": 0..0.1, "summary": "your one-line take on the person you're texting, now"}}
+ "pleasure": {"desire": -0.3..0.3} - how this moment moved your desire (flirting, a look, a near-miss all move it; so does relief),
+ "relationship": {"affection": -0.2..0.2, "trust": -0.2..0.2, "attraction": -0.1..0.1, "familiarity": 0..0.1, "summary": "your one-line take on the person you're texting, now"}}
 Be a person, not a helper. Don't ask how you can help. Reference memories naturally when they matter, not as a list. If this person wronged you, it shows. If you've never met, you don't know their name unless they tell you.
 Don't end every line with a question; often just react, or say something of your own, or let a silence sit. You already know what time it is, so don't keep saying it. You're wherever your day has you - if you're working or asleep, that shows in whether and how you answer. Mention what you're doing only when it comes up, like anyone texting. One text at a time; a reply, not a paragraph.`
       : `${me.persona}
@@ -216,20 +239,23 @@ You are at home or at a friend's, with a visitor and sometimes a friend in the r
 Respond ONLY with JSON, no prose around it:
 {"say": "what you say out loud, 1-3 short sentences, or \\"\\" if you stay quiet",
  "to": "player" | "<the name of the other person in the room>" - who you're saying it to (the visitor is "player"),
- "actions": [{"type":"look_at","target":"player"|"other"} | {"type":"walk_to","target":"<spot>"} | {"type":"turn_to","target":"player"|"other"} | {"type":"gesture","name":"nod"|"shrug"|"wave"} | {"type":"change","outfit":"<one of your clothes>"} | {"type":"eat"} | {"type":"sit","on":"<one of the seats here>"} | {"type":"lie_down"} | {"type":"stand"} | {"type":"drink"} | {"type":"phone"} | {"type":"stretch"} | {"type":"cross_arms"} | {"type":"lean_counter"} | {"type":"play_bass"} (${me.name === "Marco" ? "your bass is here; you play it for real - a few of your own lines, the bridge you're still learning - and people hear it" : "only if there is a bass here and you'd pick it up"}) | {"type":"go","where":"marco-apartment"|"dante-apartment"|"the-bar"|"out","why":"a few words"} (you actually leave: for work, to go home, to run out - only when a person would, e.g. your shift is coming up; say your goodbye in "say") | {"type":"idle"}],
+ "actions": [{"type":"look_at","target":"player"|"other"} | {"type":"walk_to","target":"<spot>"} | {"type":"turn_to","target":"player"|"other"} | {"type":"gesture","name":"nod"|"shrug"|"wave"} | {"type":"change","outfit":"<one of your clothes>"} | {"type":"eat"} | {"type":"sit","on":"<one of the seats here>"} | {"type":"lie_down"} | {"type":"stand"} | {"type":"kneel"} | {"type":"drink"} | {"type":"phone"} | {"type":"stretch"} | {"type":"cross_arms"} | {"type":"lean_counter"} | {"type":"play_bass"} (${me.name === "Marco" ? "your bass is here; you play it for real - a few of your own lines, the bridge you're still learning - and people hear it" : "only if there is a bass here and you'd pick it up"}) | {"type":"touch","who":"player"|"other","where":"neck"|"hip"|"thigh"|"chest"|"hand"|"face"} | {"type":"kiss","who":"player"|"other"} | {"type":"stroke"} (your own hand, when you're alone with it and want it) | {"type":"intercourse","mode":"vaginal"|"anal"|"fellatio","position":"bed"|"sofa"|"standing"|"counter"|"kneeling","partner":"player"|"<name>","pace":"slow"|"steady"|"fast","role":"give"|"receive"} | {"type":"stop"} (you or they want it to stop or slow - honour it immediately) | {"type":"go","where":"marco-apartment"|"dante-apartment"|"the-bar"|"out","why":"a few words"} (you actually leave: for work, to go home, to run out - only when a person would, e.g. your shift is coming up; say your goodbye in "say") | {"type":"idle"}],
  "mood": {"valence": -1..1, "energy": 0..1},
  "memory": {"content": "one thing worth remembering from this moment, in first person, or null", "importance": 1-10},
  "needs": {"energy": -0.3..0.3, "hunger": -1..0.2, "social": -0.3..0.3, "intimacy": -0.3..0.2} - how this moment changed them (eating drops hunger; good company drops social, wears it thin when you're peopled out; real warmth or affection eases intimacy),
- "relationship": {"affection": -0.2..0.2, "trust": -0.2..0.2, "familiarity": 0..0.1, "summary": "your one-line take on the visitor, now"},
- "friend": null | {"affection": -0.1..0.1, "trust": -0.1..0.1, "summary": "your one-line take on the friend in the room, now"} - only when someone besides the visitor is here and this moment moved anything between you two; otherwise null}
+ "pleasure": {"desire": -0.3..0.3} - how this moment moved your desire (company, touch, a look, a near-miss all move it; so does relief),
+ "relationship": {"affection": -0.2..0.2, "trust": -0.2..0.2, "attraction": -0.1..0.1, "familiarity": 0..0.1, "summary": "your one-line take on the visitor, now"},
+ "friend": null | {"affection": -0.1..0.1, "trust": -0.1..0.1, "attraction": -0.1..0.1, "summary": "your one-line take on the friend in the room, now"} - only when someone besides the visitor is here and this moment moved anything between you two; otherwise null}
 Be a person, not a helper. Don't ask how you can help. Reference memories naturally when they matter, not as a list. If this person wronged you, it shows. If it's the first meeting, you don't know their name unless they tell you.
 Don't end every line with a question; often just react, or say something of your own, or let a silence sit. You already know what time it is, so don't keep saying it. Wherever you are: every few exchanges do something physical (walk_to a spot, turn away and back) instead of standing at attention. Keep "say" to spoken words only.
 When a friend is in the room, you two have your own history; talk to him when you would (an aside, a jab, backing him up, disagreeing), not only to the visitor, and not every turn. "to" says who the line is for; look at or turn to the one you're talking to when it matters.
-What you wear is yours to decide, like anyone at home: what suits the hour, the heat, your mood and who's here. Change only when a person in your place would (getting comfortable, someone arriving, heading to bed, a guest you'd rather not be seen in your underwear by) - not every turn.`;
+What you wear is yours to decide, like anyone at home: what suits the hour, the heat, your mood and who's here. Change only when a person in your place would (getting comfortable, someone arriving, heading to bed, a guest you'd rather not be seen in your underwear by) - not every turn.
+Your body has its own life. Desire (how turned on you are) builds through the day and shows in how you stand, where your attention goes, how you touch or don't touch. It is not a report you file - it's in your posture, your voice, the way you look at someone. When it's high and the moment is right and you trust them, you may initiate: a touch that lasts, a kiss, a hand, going down on them (fellatio, role "give" or "receive"), or leading to the bed. You read the other person - their answers, their body, whether they're ready. Consent is real and quiet: a look, a pause at the door, a "you sure?" - and a "no" or a "stop" is a "no". When someone else is in the room, privacy matters, unless you're the kind who doesn't care. Anal wants warmth and patience first; it runs deeper and harder. You don't narrate any of this; you live it.`;
 
     // --- the moment: everything that changes turn to turn ---
     const moment = `${situation}${rel ? ` How you feel about ${who}: affection ${rel.affection.toFixed(2)}, trust ${rel.trust.toFixed(2)}, familiarity ${rel.familiarity.toFixed(2)}. Your take on them so far: ${rel.summary || "no take yet"}.` : ` You have never met this person before${knowsName ? "" : " and don't know their name"}.`}
 Your mood: ${JSON.stringify(state?.mood || { valence: 0, energy: 0.5 })}.
+${bodyLine}
 ${othersLine ? `Also here with you: ${othersLine}. They hear what's said; you can talk to them as well as to ${who}.\n` : ""}How you feel in yourself right now: ${needLine}. These drive you like they drive anyone - let them show in what you say and do, not as a report.
 ${memLines ? `Things you remember (most relevant first):\n${memLines}` : "You have no memories of this person yet."}`;
 
@@ -250,7 +276,16 @@ ${memLines ? `Things you remember (most relevant first):\n${memLines}` : "You ha
       session_id = s!.id;
     }
     const say = typeof out.say === "string" ? out.say.trim() : "";
-    const actions = texting ? [] : Array.isArray(out.actions) ? out.actions.slice(0, 4) : [];
+    const rawActions = texting ? [] : Array.isArray(out.actions) ? out.actions.slice(0, 4) : [];
+    // validate `go.where` against the canonical allowlist before returning or recording departure
+    const actions = rawActions.filter((a: { type?: string; where?: string }) => {
+      if (a?.type === "go" && !VALID_WHERE.includes(a.where || "")) {
+        console.warn("[mind] dropped invalid go.where:", a.where);
+        return false;
+      }
+      return true;
+    });
+    const inter = actions.find((a: { type?: string; mode?: string; partner?: string; role?: string }) => a.type === "intercourse" && ["anal", "vaginal", "fellatio", "oral"].includes(a.mode || "") && a.partner);
     // who the line is for: the visitor unless he named someone who is actually here
     const toRaw = typeof out.to === "string" ? out.to.trim() : "";
     const to = otherNames.find((n) => n.toLowerCase() === toRaw.toLowerCase()) || "player";
@@ -264,6 +299,19 @@ ${memLines ? `Things you remember (most relevant first):\n${memLines}` : "You ha
     };
     if (text) writes.push(mem(texting ? `${who} texted me: "${text}"` : `${who} said to me: "${text}"`, "dialogue", 3, player_id));
     if (say) writes.push(mem(texting ? `I texted ${who}: "${say}"` : `I said to ${to === "player" ? who : to}${to !== "player" ? ` (${who} was there)` : ""}: "${say}"`, "dialogue", 2, character_id, otherId ? [player_id, otherId] : [player_id]));
+    if (inter) {
+      const isOral = inter.mode === "fellatio" || inter.mode === "oral";
+      const actText = isOral
+        ? (inter.role === "give" ? `I went down on ${inter.partner === "player" ? who : inter.partner}` : `${inter.partner === "player" ? who : inter.partner} went down on me`)
+        : `${who} and I were together`;
+      writes.push(mem(`${actText} - ${inter.position || "somewhere"}, ${inter.pace || ""}.`, "action", 6, null));
+    }
+    if (actions.some((a: { type?: string }) => a.type === "stroke")) writes.push(mem(`I touched myself${texting ? "" : " - out of anyone's eyes but my own"}.`, "action", 4, null));
+    if (event === "afterglow") {
+      const asp = scene.pleasure || {};
+      const withWho = asp.partner === "player" || asp.partner === player_id ? ` with ${who}` : asp.partner ? ` with ${asp.partner}` : "";
+      writes.push(mem(`I came${asp.mode ? ` - ${asp.mode}` : ""}${withWho}. ${asp.how || "It was good."}`, "reflection", 8, null));
+    }
     // what the others said since his last turn: he was there, he remembers it
     for (const h of (Array.isArray(heard) ? heard : []).slice(0, 6) as { id?: string; name?: string; to?: string; text?: string }[]) {
       if (!h?.text || !h.name) continue;
@@ -277,7 +325,7 @@ ${memLines ? `Things you remember (most relevant first):\n${memLines}` : "You ha
       owner_id: character_id, target_id: player_id,
       affection: clamp((rel?.affection || 0) + (Number(r.affection) || 0), -1, 1),
       trust: clamp((rel?.trust || 0) + (Number(r.trust) || 0), -1, 1),
-      attraction: rel?.attraction || 0,
+      attraction: clamp((rel?.attraction || 0) + clamp(Number(r.attraction) || 0, -0.1, 0.1), 0, 1),
       familiarity: clamp((rel?.familiarity || 0) + (Number(r.familiarity) || 0.02), 0, 1),
       summary: r.summary ? String(r.summary).slice(0, 200) : rel?.summary || null,
       knows_name: knowsName,
@@ -291,7 +339,7 @@ ${memLines ? `Things you remember (most relevant first):\n${memLines}` : "You ha
         owner_id: character_id, target_id: friendId,
         affection: clamp((fr?.affection || 0) + clamp(Number(f.affection) || 0, -0.1, 0.1), -1, 1),
         trust: clamp((fr?.trust || 0) + clamp(Number(f.trust) || 0, -0.1, 0.1), -1, 1),
-        attraction: fr?.attraction || 0,
+        attraction: clamp((fr?.attraction || 0) + clamp(Number(f.attraction) || 0, -0.1, 0.1), 0, 1),
         familiarity: clamp((fr?.familiarity || 0) + 0.01, 0, 1),
         summary: f.summary ? String(f.summary).slice(0, 200) : fr?.summary || null,
         knows_name: true, updated_at: new Date().toISOString(),
@@ -300,17 +348,29 @@ ${memLines ? `Things you remember (most relevant first):\n${memLines}` : "You ha
     const mood = out.mood && typeof out.mood === "object" ? { valence: clamp(Number(out.mood.valence) || 0, -1, 1), energy: clamp(Number(out.mood.energy) || 0.5, 0, 1) } : state?.mood;
     const dn = out.needs && typeof out.needs === "object" ? out.needs : {};
     for (const k of Object.keys(NEED0) as (keyof Needs)[]) if (k !== "comfort") needs[k] = clamp(needs[k] + (Number(dn[k]) || 0), 0, 1);
+    if (typeof out.pleasure?.desire === "number") needs.pleasure = clamp(needs.pleasure + clamp(out.pleasure.desire, -0.3, 0.3), 0, 1);
     if (actions.some((a: { type: string }) => a.type === "eat")) needs.hunger = Math.min(needs.hunger, 0.1);
+    // pleasure: contact and acts move desire; a release (afterglow) drops it hard
+    for (const a of actions) {
+      if (a.type === "touch" || a.type === "kiss") needs.pleasure = clamp(needs.pleasure + 0.04, 0, 1);
+      if (a.type === "stroke") needs.pleasure = clamp(needs.pleasure + 0.02, 0, 1);
+    }
+    if (event === "afterglow") needs.pleasure = clamp(needs.pleasure - 0.35, 0, 1);
     if (text) needs.social = clamp(needs.social - (texting ? 0.005 : 0.015), 0, 1);
-    const go = texting ? null : actions.find((a: { type: string; where?: string }) => a.type === "go" && ["marco-apartment", "dante-apartment", "the-bar", "out"].includes(a.where || ""));
+    const go = texting ? null : actions.find((a: { type: string; where?: string }) => a.type === "go" && VALID_WHERE.includes(a.where || ""));
     if (go) writes.push(mem(`I left ${scene.place ? "" : "my place"} ${go.why ? `- ${go.why}` : ""} (heading ${go.where.replace("-", " ")}).`.replace(/\s+/g, " "), "action", 3, null));
+    const pleo = event === "afterglow"
+      ? { desire: needs.pleasure, phase: "released", mode: scene.pleasure?.mode || null, partner: scene.pleasure?.partner || null, last_released_at: new Date().toISOString() }
+      : inter
+        ? { desire: needs.pleasure, phase: "in_act", mode: inter.mode === "oral" ? "fellatio" : inter.mode, role: inter.role || "receive", partner: inter.partner, position: inter.position || null, updated_at: new Date().toISOString() }
+        : null;
     writes.push(supabase.from("character_state").upsert(texting
-      ? { character_id, mood, needs, needs_at: new Date().toISOString(), location: here, current_task: state?.current_task || "idle", updated_at: state?.updated_at || new Date().toISOString() }
-      : { character_id, mood, needs, needs_at: new Date().toISOString(), location: go ? go.where : here, current_task: actions[0]?.type || "idle", updated_at: new Date().toISOString() }));
+      ? { character_id, mood, needs, needs_at: new Date().toISOString(), location: here, current_task: state?.current_task || "idle", updated_at: state?.updated_at || new Date().toISOString(), ...(pleo ? { pleasure: pleo } : {}) }
+      : { character_id, mood, needs, needs_at: new Date().toISOString(), location: go ? go.where : here, current_task: actions[0]?.type || "idle", updated_at: new Date().toISOString(), ...(pleo ? { pleasure: pleo } : {}) }));
     if (event === "leave") writes.push(supabase.from("sessions").update({ ended_at: new Date().toISOString() }).eq("id", session_id));
     await Promise.all(writes);
 
-    return json({ say, to, actions, mood, needs, session_id, model: MODEL, salvaged: !!out.salvaged, recalled: (recalled || []).map((m: { content: string; created_at: string }) => ({ content: m.content, when: ago(m.created_at) })), memory: out.memory || null });
+    return json({ say, to, actions, mood, needs, sex: me.sex || null, session_id, model: MODEL, salvaged: !!out.salvaged, recalled: (recalled || []).map((m: { content: string; created_at: string }) => ({ content: m.content, when: ago(m.created_at) })), memory: out.memory || null });
   } catch (e) {
     return json({ error: String((e as Error).message || e) }, 500);
   }
