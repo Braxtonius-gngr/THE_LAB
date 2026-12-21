@@ -2,7 +2,39 @@
 
 ## Overview
 
-This document describes the comprehensive male genitalia system that has been implemented for THE_LAB platform. The system provides realistic male genitalia anatomy, pleasure interactions, penetrative mechanics, and orgasm animations with ejaculation.
+This document describes the male genitalia system for THE_LAB platform. The system has been integrated with the engine's core anatomy (`figure.mjs`, `flesh.mjs`) and pleasure system (`pleasure.mjs`), while retaining some standalone classes for specific features.
+
+### Architecture
+
+**Engine (A) - Source of Truth:**
+- `assets/intro3d/figure.mjs`: Core anatomy geometry and engorge
+- `assets/intro3d/flesh.mjs`: Physics system (gravity, lag, swing, collisions)
+- `world/pleasure.mjs`: Pleasure, EjaculateFX, with B's features added
+- `world/attach-anatomy.mjs`: Integration with rigged bodies
+
+**Module (B) - Enhanced Features:**
+- `world/male-genitalia.mjs`: Standalone classes (optional, used in demos)
+- `world/male-genitalia.html`: Demo page
+- `world/male-genitalia-tuning.html`: Full tuning page
+
+### What's New (December 2026)
+
+The system has been refactored to use the engine as the foundation, with B's features integrated:
+
+1. **Pleasure system extended** (`pleasure.mjs`):
+   - Location-specific pleasure (shaft, glans, lobes, sac, envelope)
+   - Penetration depth tracking
+   - B's orgasm phases (buildup, peak, release, aftermath)
+   - Contraction timing and pulse count
+
+2. **Demo and tuning pages**:
+   - `male-genitalia.html`: Demo using engine systems
+   - `male-genitalia-tuning.html`: Full tuning with sliders and controls
+
+3. **B's features kept** where they add value:
+   - Location-specific pleasure (not in A's original)
+   - Penetration depth tracking (not in A's original)
+   - Standalone demo/tuning pages (not in A's original)
 
 ## Features
 
@@ -10,11 +42,11 @@ This document describes the comprehensive male genitalia system that has been im
 
 The system models the complete male genitalia structure:
 
-- **Sac**: Holds the lobes, with realistic jiggle and thermal properties
-- **Lobes** (testicles): Left and right with independent physics
-- **Shaft**: Tapered cylinder with realistic curvature and engorgement
-- **Glans**: Head with corona ridge and realistic size
-- **Envelope** (foreskin): Hood, ring, tether, glide, retract, and folds
+- **Sac**: Holds the lobes, with realistic jiggle and thermal properties (engine's FleshSim)
+- **Lobes** (testicles): Left and right with independent physics (engine's FleshSim)
+- **Shaft**: Tapered cylinder with realistic curvature and engorgement (engine's buildAnatomy)
+- **Glans**: Head with corona ridge and realistic size (engine's figure.mjs)
+- **Envelope** (foreskin): Hood, ring, tether, glide, retract, and folds (engine's flesh.mjs)
 
 ### 2. Pleasure Interaction System
 
@@ -24,43 +56,7 @@ Handles both self and partner stimulation:
 - **Partner pleasure**: Hand or oral stimulation from partner
 - **Oral interactions**: Fellatio-style stimulation with mouth
 - **Anal interactions**: Deep stimulation with anus
-- **Location-specific**: Shaft, glans, lobes, sac, envelope
-
-### 3. Penetrative Interaction System
-
-Realistic penetrative mechanics:
-
-- **Vaginal penetration**: Natural fit with partner anatomy
-- **Anal penetration**: Deep, intense stimulation
-- **Oral penetration**: Fellatio with rhythmic thrusting
-- **Realistic thrusting**: Position, rhythm, and amplitude control
-
-### 4. Realistic Orgasm System
-
-Comprehensive orgasm with ejaculation:
-
-- **Buildup phase**: Gradual arousal increase
-- **Peak phase**: Main climax with contractions
-- **Release phase**: Full ejaculation with pulses
-- **Aftermath phase**: Come down from climax
-- **Ejaculation**: Realistic fluid particles and puddles
-
-### 5. Mobile Controls
-
-Touch-friendly interface:
-
-- **Touch pad**: Circular control pad for gesture-based interaction
-- **Toggle button**: Quick access to pleasure system
-- **Auto-follow**: Controls follow touch direction
-- **Responsive design**: Works on all screen sizes
-
-## Architecture
-
-### Core Classes
-
-#### `Genitalia`
-
-Main anatomy class with realistic parameters:
+- **Location-specific**: Shaft, glans, lobes, sac, envelope (engine's pleasure.mjs)
 
 ```javascript
 const genitalia = new Genitalia({

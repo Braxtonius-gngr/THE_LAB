@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>THE_LAB · male anatomy tuning</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #151515;
+    overflow: hidden;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  canvas {
+    display: block;
+  }
+  .tuning-panel {
+    position: fixed;
+    top: 8px;
+    right: 8px;
+    width: 280px;
+    padding: 12px;
+    background: rgba(20, 18, 15, 0.88);
+    backdrop-filter: blur(10px);
+    border-radius: 12px;
+    color: #f1e9d8;
+    border: 1px solid rgba(232, 220, 192, 0.18);
+    z-index: 100;
+  }
+  .tuning-panel h2 {
+    margin: 0 0 12px 0;
+    font-size: 1.1rem;
+    color: #f1e9d8;
+  }
+  .control-group {
+    margin-bottom: 12px;
+  }
+  .control-group label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    margin-bottom: 4px;
+    color: #a99d88;
+  }
+  .control-group input[type="range"] {
+    width: 100%;
+    height: 6px;
+    background: rgba(232, 220, 192, 0.2);
+    border-radius: 3px;
+    outline: none;
+    -webkit-appearance: none;
+  }
+  .control-group input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    background: #f1e9d8;
+    border-radius: 50%;
+    cursor: pointer;
+    transition: transform 0.15s;
+  }
+  .control-group input[type="range"]::-webkit-slider-thumb:hover {
+    transform: scale(1.1);
+  }
+  .value-display {
+    font-variant-numeric: tabular-nums;
+    color: #f1e9d8;
+  }
+  .status-panel {
+    position: fixed;
+    bottom: 8px;
+    right: 8px;
+    padding: 12px;
+    background: rgba(20, 18, 15, 0.88);
+    backdrop-filter: blur(10px);
+    border-radius: 12px;
+    color: #f1e9d8;
+    font-size: 0.85rem;
+    z-index: 100;
+  }
+  .status-row {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+  .status-label {
+    color: #a99d88;
+  }
+  .status-value {
+    color: #f1e9d8;
+    font-variant-numeric: tabular-nums;
+  }
+  .controls-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  button {
+    padding: 8px 16px;
+    background: #f1e9d8;
+    border: none;
+    border-radius: 6px;
+    color: #151515;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  button:hover {
+    background: #f9eec4;
+  }
+  .phase-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    background: rgba(232, 220, 192, 0.2);
+  }
+  .phase-buildup { background: rgba(255, 193, 7, 0.2); color: #ffc107; }
+  .phase-peak { background: rgba(244, 67, 54, 0.2); color: #f44336; }
+  .phase-release { background: rgba(76, 175, 80, 0.2); color: #4caf50; }
+  .phase-aftermath { background: rgba(33, 150, 243, 0.2); color: #2196f3; }
+</style>
+</head>
+<body>
+<div class="tuning-panel" id="tuningPanel">
+  <h2>Male Anatomy Tuning</h2>
+  
+  <div class="control-group">
+    <label>Gorge (engorgement) <span class="value-display" id="gorgeValue">50</span></label>
+    <input type="range" id="gorgeSlider" min="0" max="100" value="50">
+  </div>
+  
+  <div class="control-group">
+    <label>Warmth <span class="value-display" id="warmthValue">50</span></label>
+    <input type="range" id="warmthSlider" min="0" max="100" value="50">
+  </div>
+  
+  <div class="control-group">
+    <label>Arousal <span class="value-display" id="arousalValue">0.05</span></label>
+    <input type="range" id="arousalSlider" min="0" max="1" step="0.01" value="0.05">
+  </div>
+  
+  <div class="control-group">
+    <label>Tension <span class="value-display" id="tensionValue">0</span></label>
+    <input type="range" id="tensionSlider" min="0" max="1" step="0.01" value="0">
+  </div>
+  
+  <div class="control-group">
+    <label>Location <span class="value-display" id="locationValue">shaft</span></label>
+    <select id="locationSelect" style="width:100%;padding:8px;background:rgba(232,220,192,0.2);border:1px solid rgba(232,220,192,0.18);border-radius:6px;color:#f1e9d8;">
+      <option value="shaft">shaft</option>
+      <option value="glans">glans</option>
+      <option value="lobes">lobes</option>
+      <option value="sac">sac</option>
+      <option value="envelope">envelope</option>
+    </select>
+  </div>
+</div>
+
+<div class="status-panel" id="statusPanel">
+  <h3 style="margin:0 0 8px 0;">Status</h3>
+  <div class="status-row">
+    <span class="status-label">Phase</span>
+    <span class="status-value"><span class="phase-badge phase-buildup" id="phaseBadge">buildup</span></span>
+  </div>
+  <div class="status-row">
+    <span class="status-label">Contraction</span>
+    <span class="status-value" id="contractionValue">0.5</span>
+  </div>
+  <div class="status-row">
+    <span class="status-label">Pulse</span>
+    <span class="status-value" id="pulseValue">0 / 160</span>
+  </div>
+  <div class="status-row">
+    <span class="status-label">Depth</span>
+    <span class="status-value" id="depthValue">0.0 m</span>
+  </div>
+  <div class="controls-row">
+    <button id="btnSelfPleasure">Self pleasure</button>
+    <button id="btnPartnerPleasure">Partner</button>
+  </div>
+  <div class="controls-row">
+    <button id="btnOrgasm">Start orgasm</button>
+    <button id="btnClimax">Climax</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from '../assets/vendor/three/three.module.js';
+import { buildAnatomy, getAnatomy, setAnatomy, anatomyCm, pouchSway } from '../assets/intro3d/figure.mjs';
+import { FleshSim } from '../assets/intro3d/flesh.mjs';
+import { Pleasure, EjaculateFX } from './pleasure.mjs';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x151515);
+
+// Three-point lighting
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+dirLight.position.set(10, 10, 10);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.width = 1024;
+dirLight.shadow.mapSize.height = 1024;
+scene.add(dirLight);
+
+const fillLight = new THREE.PointLight(0xffd7c2, 1.5, 20);
+fillLight.position.set(-5, 5, 5);
+scene.add(fillLight);
+
+const backLight = new THREE.PointLight(0xc2d7ff, 1, 20);
+backLight.position.set(5, 5, 10);
+scene.add(backLight);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 200);
+
+// Create anatomy
+const pouch = new THREE.Group();
+pouch.name = 'male-anatomy';
+pouch.scale.setScalar(0.01); // cm -> m
+scene.add(pouch);
+
+const material = new THREE.MeshStandardMaterial({ 
+  color: 0xc4917a, 
+  roughness: 0.55, 
+  metalness: 0 
+});
+material.userData = { name: 'anatomy' };
+
+// Build anatomy with default params
+let anatomyParams = getAnatomy();
+buildAnatomy(pouch, material, anatomyParams);
+let builtGorge = anatomyParams.gorge ?? 0;
+
+// frame the camera on the model: the engine builds in centimetres, so the part is ~0.15 m across
+{
+  const box = new THREE.Box3().setFromObject(pouch), c = box.getCenter(new THREE.Vector3());
+  const r = Math.max(0.05, box.getSize(new THREE.Vector3()).length() / 2);
+  const d = r / Math.sin(THREE.MathUtils.degToRad(35 / 2)) * 1.25;
+  camera.position.set(c.x + d * 0.55, c.y + d * 0.15, c.z + d * 0.82);
+  camera.lookAt(c);
+}
+
+// FleshSim
+const fig = { 
+  userData: { 
+    pouch, 
+    hips: pouch.parent || scene, 
+    unit: 0.01,
+    fleshTune: {}
+  },
+  getWorldScale: v => v.set(1, 1, 1)
+};
+const fleshSim = new FleshSim(fig);
+fleshSim.reset();
+
+// Pleasure system
+const pleasure = new Pleasure({
+  name: 'male',
+  sex: { gender: 'male', openness: 0.7 },
+  anat: {
+    rebuild: (params) => {
+      buildAnatomy(pouch, material, { ...anatomyParams, ...params });
+    },
+    params: () => anatomyParams,
+    setWarmth: (v) => {
+      anatomyParams.warmth = v;
+    }
+  }
+});
+pleasure.setDesire(0.7);
+
+// EjaculateFX
+const ejaculateFX = new EjaculateFX({
+  scene,
+  THREE,
+  maxDrops: 160,
+  maxPuddles: 80
+});
+
+// UI elements
+const ui = {
+  gorgeSlider: document.getElementById('gorgeSlider'),
+  gorgeValue: document.getElementById('gorgeValue'),
+  warmthSlider: document.getElementById('warmthSlider'),
+  warmthValue: document.getElementById('warmthValue'),
+  arousalSlider: document.getElementById('arousalSlider'),
+  arousalValue: document.getElementById('arousalValue'),
+  tensionSlider: document.getElementById('tensionSlider'),
+  tensionValue: document.getElementById('tensionValue'),
+  locationSelect: document.getElementById('locationSelect'),
+  phaseBadge: document.getElementById('phaseBadge'),
+  contractionValue: document.getElementById('contractionValue'),
+  pulseValue: document.getElementById('pulseValue'),
+  depthValue: document.getElementById('depthValue'),
+  btnSelfPleasure: document.getElementById('btnSelfPleasure'),
+  btnPartnerPleasure: document.getElementById('btnPartnerPleasure'),
+  btnOrgasm: document.getElementById('btnOrgasm'),
+  btnClimax: document.getElementById('btnClimax')
+};
+
+// Update functions
+function updateAnatomy() {
+  // Apply gorge
+  const gorge = parseInt(ui.gorgeSlider.value);
+  anatomyParams.gorge = gorge;
+  fleshSim.arousal = gorge / 100;
+  
+  // Apply warmth
+  const warmth = parseInt(ui.warmthSlider.value);
+  anatomyParams.warmth = warmth;
+  
+  // Apply arousal
+  const arousal = parseFloat(ui.arousalSlider.value);
+  pleasure.arousal = arousal;
+  
+  // Apply tension
+  const tension = parseFloat(ui.tensionSlider.value);
+  anatomyParams.tension = tension;
+  
+  // Rebuild if gorge changed significantly
+  if (Math.abs(gorge - builtGorge) >= 2) {
+    builtGorge = gorge;
+    buildAnatomy(pouch, material, anatomyParams);
+  }
+  
+  // Update display
+  ui.gorgeValue.textContent = gorge;
+  ui.warmthValue.textContent = warmth;
+  ui.arousalValue.textContent = arousal.toFixed(2);
+  ui.tensionValue.textContent = tension.toFixed(2);
+}
+
+function updateOrgasmUI() {
+  const os = pleasure.orgasm;
+  
+  // Update phase badge
+  ui.phaseBadge.className = 'phase-badge';
+  if (os.phase === 'buildup') {
+    ui.phaseBadge.classList.add('phase-buildup');
+    ui.phaseBadge.textContent = 'buildup';
+  } else if (os.phase === 'peak') {
+    ui.phaseBadge.classList.add('phase-peak');
+    ui.phaseBadge.textContent = 'peak';
+  } else if (os.phase === 'release') {
+    ui.phaseBadge.classList.add('phase-release');
+    ui.phaseBadge.textContent = 'release';
+  } else if (os.phase === 'aftermath') {
+    ui.phaseBadge.classList.add('phase-aftermath');
+    ui.phaseBadge.textContent = 'aftermath';
+  } else {
+    ui.phaseBadge.textContent = 'none';
+  }
+  
+  ui.contractionValue.textContent = os.contractionStrength.toFixed(2);
+  ui.pulseValue.textContent = `${os.pulseCount} / ${os.totalPulses}`;
+}
+
+function updateDepthUI() {
+  const stats = pleasure.getPenetrationStats();
+  ui.depthValue.textContent = `${stats.current.toFixed(2)} m (avg: ${stats.avg.toFixed(2)})`;
+}
+
+// Event listeners
+ui.gorgeSlider.addEventListener('input', () => {
+  ui.gorgeValue.textContent = ui.gorgeSlider.value;
+  updateAnatomy();
+});
+
+ui.warmthSlider.addEventListener('input', () => {
+  ui.warmthValue.textContent = ui.warmthSlider.value;
+  updateAnatomy();
+});
+
+ui.arousalSlider.addEventListener('input', () => {
+  ui.arousalValue.textContent = ui.arousalSlider.value;
+  updateAnatomy();
+});
+
+ui.tensionSlider.addEventListener('input', () => {
+  ui.tensionValue.textContent = ui.tensionSlider.value;
+  updateAnatomy();
+});
+
+ui.locationSelect.addEventListener('change', () => {
+  ui.locationValue.textContent = ui.locationSelect.value;
+  pleasure.setLocation(ui.locationSelect.value);
+});
+
+ui.btnSelfPleasure.addEventListener('click', () => {
+  pleasure.strokeLocation(0.7, ui.locationSelect.value);
+  updateAnatomy();
+  ui.arousalSlider.value = pleasure.arousal;
+  ui.arousalValue.textContent = pleasure.arousal.toFixed(2);
+});
+
+ui.btnPartnerPleasure.addEventListener('click', () => {
+  pleasure.touchLocation(0.6, ui.locationSelect.value);
+  updateAnatomy();
+  ui.arousalSlider.value = pleasure.arousal;
+  ui.arousalValue.textContent = pleasure.arousal.toFixed(2);
+});
+
+ui.btnOrgasm.addEventListener('click', () => {
+  pleasure.orgasm.phase = 'buildup';
+  pleasure.orgasm.contractionTimer = 0;
+  pleasure.orgasm.pulseCount = 0;
+  pleasure.orgasm.totalPulses = 160;
+  pleasure.orgasm.contractionStrength = 0;
+  updateOrgasmUI();
+});
+
+ui.btnClimax.addEventListener('click', () => {
+  pleasure.climax({ totalPulses: 160, pulses: 8 });
+  
+  // Trigger EjaculateFX
+  const origin = {
+    pos: new THREE.Vector3(0, -12, 0),
+    dir: new THREE.Vector3(0, 0, -1)
+  };
+  ejaculateFX.trigger(() => origin, { pulses: 8, power: 1.0 });
+  
+  updateOrgasmUI();
+});
+
+// Animation loop
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  
+  const dt = clock.getDelta();
+  
+  // Update FleshSim
+  fleshSim.step(dt);
+  
+  // Update Pleasure
+  pleasure.update(dt);
+  
+  // Update EjaculateFX
+  ejaculateFX.update(dt);
+  
+  // Update UI
+  updateAnatomy();
+  updateOrgasmUI();
+  updateDepthUI();
+  
+  // Apply FleshSim pose
+  fleshSim.pose(fleshSim.p[0], fleshSim.anchor);
+  
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// Resize handler
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+</script>
+</body>
+</html>

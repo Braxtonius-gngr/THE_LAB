@@ -4,24 +4,290 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>THE_LAB · male anatomy demo</title>
-<style>html,body{margin:0;height:100%;background:#151515;overflow:hidden}canvas{display:block}</style>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #151515;
+    overflow: hidden;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  canvas {
+    display: block;
+  }
+  .demo-panel {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    padding: 12px;
+    background: rgba(20, 18, 15, 0.88);
+    backdrop-filter: blur(10px);
+    border-radius: 12px;
+    color: #f1e9d8;
+    border: 1px solid rgba(232, 220, 192, 0.18);
+    z-index: 100;
+    max-width: 320px;
+  }
+  .demo-panel h2 {
+    margin: 0 0 8px 0;
+    font-size: 1.1rem;
+  }
+  .demo-panel p {
+    margin: 4px 0;
+    font-size: 0.85rem;
+    color: #a99d88;
+  }
+  .controls-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  button {
+    flex: 1;
+    padding: 6px 12px;
+    background: #f1e9d8;
+    border: none;
+    border-radius: 6px;
+    color: #151515;
+    font-weight: 600;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  button:hover {
+    background: #f9eec4;
+  }
+</style>
 </head>
 <body>
+<div class="demo-panel">
+  <h2>Male Anatomy Demo</h2>
+  <p>Realistic male genitalia with pleasure, penetration, and orgasm.</p>
+  <p>Uses engine from <code>figure.mjs</code>, <code>flesh.mjs</code>, and <code>pleasure.mjs</code>.</p>
+  <div class="controls-row">
+    <button id="btnTogglePhysics">Toggle physics</button>
+    <button id="btnToggleLighting">Toggle lights</button>
+  </div>
+  <div class="controls-row">
+    <button id="btnStartOrgasm">Start orgasm</button>
+    <button id="btnClimax">Climax</button>
+  </div>
+</div>
+
 <script type="module">
 import * as THREE from '../assets/vendor/three/three.module.js';
-import { createDemoScene } from './male-genitalia-demo.mjs';
+import { buildAnatomy, getAnatomy, setAnatomy, anatomyCm, pouchSway } from '../assets/intro3d/figure.mjs';
+import { FleshSim } from '../assets/intro3d/flesh.mjs';
+import { Pleasure, EjaculateFX } from './pleasure.mjs';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x151515);
-const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 200);
-camera.position.set(16, 2, 22);
-camera.lookAt(0, 0, 0);
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
-window.demo = createDemoScene(scene, camera, renderer);
+
+// Three-point lighting
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+dirLight.position.set(10, 10, 10);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.width = 1024;
+dirLight.shadow.mapSize.height = 1024;
+scene.add(dirLight);
+
+const fillLight = new THREE.PointLight(0xffd7c2, 1.5, 20);
+fillLight.position.set(-5, 5, 5);
+scene.add(fillLight);
+
+const backLight = new THREE.PointLight(0xc2d7ff, 1, 20);
+backLight.position.set(5, 5, 10);
+scene.add(backLight);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 200);
+
+// Create anatomy
+const pouch = new THREE.Group();
+pouch.name = 'male-anatomy';
+pouch.scale.setScalar(0.01); // cm -> m
+scene.add(pouch);
+
+const material = new THREE.MeshStandardMaterial({ 
+  color: 0xc4917a, 
+  roughness: 0.55, 
+  metalness: 0 
+});
+material.userData = { name: 'anatomy' };
+
+// Build anatomy with default params
+let anatomyParams = getAnatomy();
+buildAnatomy(pouch, material, anatomyParams);
+let builtGorge = anatomyParams.gorge ?? 0;
+
+// frame the camera on the model: the engine builds in centimetres, so the part is ~0.15 m across
+{
+  const box = new THREE.Box3().setFromObject(pouch), c = box.getCenter(new THREE.Vector3());
+  const r = Math.max(0.05, box.getSize(new THREE.Vector3()).length() / 2);
+  const d = r / Math.sin(THREE.MathUtils.degToRad(35 / 2)) * 1.25;
+  camera.position.set(c.x + d * 0.55, c.y + d * 0.15, c.z + d * 0.82);
+  camera.lookAt(c);
+}
+
+// FleshSim
+const fig = { 
+  userData: { 
+    pouch, 
+    hips: pouch.parent || scene, 
+    unit: 0.01,
+    fleshTune: {}
+  },
+  getWorldScale: v => v.set(1, 1, 1)
+};
+const fleshSim = new FleshSim(fig);
+fleshSim.reset();
+
+// Pleasure system
+const pleasure = new Pleasure({
+  name: 'male',
+  sex: { gender: 'male', openness: 0.7 },
+  anat: {
+    rebuild: (params) => {
+      buildAnatomy(pouch, material, { ...anatomyParams, ...params });
+    },
+    params: () => anatomyParams,
+    setWarmth: (v) => {
+      anatomyParams.warmth = v;
+    }
+  }
+});
+pleasure.setDesire(0.7);
+
+// EjaculateFX
+const ejaculateFX = new EjaculateFX({
+  scene,
+  THREE,
+  maxDrops: 160,
+  maxPuddles: 80
+});
+
+// UI elements
+const btnTogglePhysics = document.getElementById('btnTogglePhysics');
+const btnToggleLighting = document.getElementById('btnToggleLighting');
+const btnStartOrgasm = document.getElementById('btnStartOrgasm');
+const btnClimax = document.getElementById('btnClimax');
+
+let physicsOn = true;
+let lightsOn = true;
+
+// Update functions
+function updateAnatomy() {
+  // Apply gorge
+  const gorge = anatomyParams.gorge;
+  fleshSim.arousal = gorge / 100;
+  
+  // Apply warmth
+  const warmth = anatomyParams.warmth;
+  
+  // Apply arousal
+  const arousal = pleasure.arousal;
+  
+  // Apply tension
+  const tension = anatomyParams.tension || 0;
+  
+  // Rebuild if gorge changed significantly
+  if (Math.abs(gorge - builtGorge) >= 2) {
+    builtGorge = gorge;
+    buildAnatomy(pouch, material, anatomyParams);
+  }
+}
+
+function updateOrgasmUI() {
+  // Update UI based on orgasm phase
+}
+
+function updateDepthUI() {
+  // Update depth UI
+}
+
+// Event listeners
+btnTogglePhysics.addEventListener('click', () => {
+  physicsOn = !physicsOn;
+  fleshSim.fresh = true;
+  btnTogglePhysics.textContent = physicsOn ? 'Toggle physics (on)' : 'Toggle physics (off)';
+});
+
+btnToggleLighting.addEventListener('click', () => {
+  lightsOn = !lightsOn;
+  dirLight.visible = lightsOn;
+  fillLight.visible = lightsOn;
+  backLight.visible = lightsOn;
+  btnToggleLighting.textContent = lightsOn ? 'Toggle lights (on)' : 'Toggle lights (off)';
+});
+
+btnStartOrgasm.addEventListener('click', () => {
+  pleasure.orgasm.phase = 'buildup';
+  pleasure.orgasm.contractionTimer = 0;
+  pleasure.orgasm.pulseCount = 0;
+  pleasure.orgasm.totalPulses = 160;
+  pleasure.orgasm.contractionStrength = 0;
+  updateOrgasmUI();
+});
+
+btnClimax.addEventListener('click', () => {
+  pleasure.climax({ totalPulses: 160, pulses: 8 });
+  
+  // Trigger EjaculateFX
+  const origin = {
+    pos: new THREE.Vector3(0, -12, 0),
+    dir: new THREE.Vector3(0, 0, -1)
+  };
+  ejaculateFX.trigger(() => origin, { pulses: 8, power: 1.0 });
+  
+  updateOrgasmUI();
+});
+
+// Animation loop
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  
+  const dt = clock.getDelta();
+  
+  // Update FleshSim
+  if (physicsOn) {
+    fleshSim.step(dt);
+  }
+  
+  // Update Pleasure
+  pleasure.update(dt);
+  
+  // Update EjaculateFX
+  ejaculateFX.update(dt);
+  
+  // Update UI
+  updateAnatomy();
+  updateOrgasmUI();
+  updateDepthUI();
+  
+  // Apply FleshSim pose
+  fleshSim.pose(fleshSim.p[0], fleshSim.anchor);
+  
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// Resize handler
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
 </script>
 </body>
 </html>
