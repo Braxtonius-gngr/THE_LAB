@@ -1,7 +1,8 @@
 import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import fs from 'fs';
 const [,, out, tex] = process.argv;
-const io=new NodeIO();const doc=await io.read(process.env.WORK+'/fixed.glb');const prim=doc.getRoot().listMeshes()[0].listPrimitives()[0];
+const io=new NodeIO().registerExtensions(ALL_EXTENSIONS);const doc=await io.read(process.env.WORK+'/fixed.glb');const prim=doc.getRoot().listMeshes()[0].listPrimitives()[0];
 const a=prim.getAttribute('POSITION');const b=fs.readFileSync(process.env.WORK+'/newpos.bin');a.setArray(new Float32Array(b.buffer,b.byteOffset,b.byteLength/4).slice());
 // recompute normals for the moved region
 const P=a.getArray(),I=prim.getIndices().getArray(),N=new Float32Array(P.length);

@@ -1,6 +1,7 @@
 import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import fs from 'fs';
-const io=new NodeIO();const doc=await io.read(process.env.WORK+'/nude.glb');const prim=doc.getRoot().listMeshes()[0].listPrimitives()[0];
+const io=new NodeIO().registerExtensions(ALL_EXTENSIONS);const doc=await io.read(process.env.WORK+'/nude.glb');const prim=doc.getRoot().listMeshes()[0].listPrimitives()[0];
 const npy=f=>{const b=fs.readFileSync(f);const hl=b.readUInt16LE(8);const d=b.subarray(10+hl);return d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength);};
 prim.getAttribute('WEIGHTS_0').setArray(new Float32Array(npy(process.env.WORK+'/W_new.npy')));
 prim.getAttribute('JOINTS_0').setArray(new Uint8Array(npy(process.env.WORK+'/J_new.npy')));
