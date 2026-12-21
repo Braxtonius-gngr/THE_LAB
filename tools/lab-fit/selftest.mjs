@@ -25,7 +25,8 @@ const run = (script, ...args) => {
 };
 const valid = file => {
   if (!fs.existsSync(file)) return report(false, `valid ${path.basename(file)}`, 'not written');
-  const r = spawnSync(process.execPath, [cli, 'validate', file], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [cli, 'validate', file], { encoding: 'utf8', maxBuffer: 1 << 30 });   // bodies can print thousands of warnings
+  if (r.error) return report(false, `valid ${path.basename(file)}`, `validator did not finish: ${r.error.message}`);
   const out = (r.stdout + r.stderr).replace(/\x1b\[[0-9;]*m/g, "");   // errors are the table rows with severity 0
   const codes = [...new Set([...out.matchAll(/([A-Z][A-Z0-9_]+)\s*│[^│]*│\s*0\s*│/g)].map(m => m[1]))];
   report(r.status === 0, `valid ${path.basename(file)}`, r.status === 0 ? '' : codes.join(', '));
@@ -38,6 +39,12 @@ const npy = (file, arr, descr, shape) => {
 };
 
 console.log(`body ${body}\nwork ${W}\n`);
+{ // the body itself: every normal must be unit length (fix with fixnormals.mjs)
+  const src = await new NodeIO().registerExtensions(ALL_EXTENSIONS).read(body); let bad = 0;
+  for (const m of src.getRoot().listMeshes()) for (const p of m.listPrimitives()) { const a = p.getAttribute('NORMAL')?.getArray() || [];
+    for (let i = 0; i < a.length; i += 3) if (Math.abs(Math.hypot(a[i], a[i + 1], a[i + 2]) - 1) > 1e-3) bad++; }
+  report(!bad, 'body normals unit length', bad ? bad + ' bad normals' : '');
+}
 fs.copyFileSync(body, path.join(W, 'fixed.glb'));
 fs.copyFileSync(body, path.join(W, 'shape.glb'));
 run('tree.mjs', path.join(W, 'fixed.glb'));
