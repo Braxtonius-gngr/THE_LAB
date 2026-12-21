@@ -6,4 +6,4 @@ const node=r.listNodes().find(n=>n.getMesh());console.log('mesh node',node.getNa
 const sk=r.listSkins()[0];console.log('joints',sk.listJoints().length,sk.listJoints().map(j=>j.getName()).join(' '));
 for(const n of ['Hips','LeftUpLeg','RightUpLeg','Spine01','Spine02','Head']){const j=r.listNodes().find(x=>x.getName()===n);if(j)console.log(n,j.getWorldTranslation().map(v=>v.toFixed(3)).join(','))}
 const m=r.listMaterials()[0];console.log('metal',m.getMetallicFactor(),'rough',m.getRoughnessFactor());
-fs.writeFileSync(process.argv[3]+'/mr.png',m.getMetallicRoughnessTexture().getImage());
+const mrt=m.getMetallicRoughnessTexture();if(mrt)fs.writeFileSync(process.argv[3]+'/mr.png',mrt.getImage());else console.log('no metallic-roughness texture (factors only)');
