@@ -2,15 +2,33 @@
 
 A comprehensive, realistic male genitalia system for THE_LAB platform with pleasure interactions, penetrative mechanics, and orgasm animations.
 
+### Architecture
+
+**Engine (A) - Source of Truth:**
+- `assets/intro3d/figure.mjs`: Core anatomy geometry and engorge
+- `assets/intro3d/flesh.mjs`: Physics system (gravity, lag, swing, collisions)
+- `world/pleasure.mjs`: Pleasure, EjaculateFX (with B's features integrated)
+- `world/attach-anatomy.mjs`: Integration with rigged bodies
+
+**Standalone Classes (B - Optional):**
+- `world/male-genitalia.mjs`: Standalone classes (Genitalia, PleasureInteraction, etc.)
+- `world/male-genitalia.html`: Demo page
+- `world/male-genitalia-tuning.html`: Full tuning page
+
+The engine is the source of truth for production use (Marco, Dante). The standalone classes are optional and useful for:
+- Custom scenes without the full engine
+- Learning the system
+- Testing specific features
+
 ## Features
 
 ### 🧬 Realistic Anatomy
 
-- **Sac**: Holds lobes with thermal properties and jiggle physics
-- **Lobes** (testicles): Independent left/right physics with hang and fullness
-- **Shaft**: Tapered cylinder with realistic curvature, engorgement, and stiffness
-- **Glans**: Head with corona ridge and realistic size variations
-- **Envelope** (foreskin): Hood, ring, tether, glide, retract, and folds
+- **Sac**: Holds lobes with thermal properties and jiggle physics (engine's FleshSim)
+- **Lobes** (testicles): Independent left/right physics with hang and fullness (engine's FleshSim)
+- **Shaft**: Tapered cylinder with realistic curvature, engorgement, and stiffness (engine's buildAnatomy)
+- **Glans**: Head with corona ridge and realistic size variations (engine's figure.mjs)
+- **Envelope** (foreskin): Hood, ring, tether, glide, retract, and folds (engine's flesh.mjs)
 
 ### 💖 Pleasure System
 
@@ -18,7 +36,7 @@ A comprehensive, realistic male genitalia system for THE_LAB platform with pleas
 - **Partner pleasure**: Hand or oral stimulation from partner
 - **Oral interactions**: Fellatio-style with mouth control
 - **Anal interactions**: Deep, intense stimulation
-- **Location-specific**: Shaft, glans, lobes, sac, envelope
+- **Location-specific**: Shaft, glans, lobes, sac, envelope (engine's pleasure.mjs)
 
 ### 🔥 Penetrative Mechanics
 
@@ -33,7 +51,7 @@ A comprehensive, realistic male genitalia system for THE_LAB platform with pleas
 - **Peak phase**: Main climax with contractions
 - **Release phase**: Full ejaculation with multiple pulses
 - **Aftermath phase**: Come down from climax
-- **Ejaculation**: Realistic fluid particles and puddles
+- **Ejaculation**: Realistic fluid particles and puddles (engine's EjaculateFX)
 
 ### 📱 Mobile Controls
 
@@ -44,16 +62,13 @@ A comprehensive, realistic male genitalia system for THE_LAB platform with pleas
 
 ## Quick Start
 
-### Basic Setup
+### Using the Engine (Recommended for Production)
 
 ```javascript
-import {
-  Genitalia,
-  PleasureInteraction,
-  PenetrativeInteraction,
-  OrgasmSystem,
-  MobileControls
-} from './male-genitalia.mjs';
+import * as THREE from '../assets/vendor/three/three.module.js';
+import { buildAnatomy } from '../assets/intro3d/figure.mjs';
+import { FleshSim } from '../assets/intro3d/flesh.mjs';
+import { Pleasure, EjaculateFX } from './pleasure.mjs';
 
 // Create systems
 const genitalia = new Genitalia();
