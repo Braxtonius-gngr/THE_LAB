@@ -85,6 +85,25 @@ export class Pleasure {
     this._lastGorgeRebuild = 0;
     this._synth = new Synth();
     this.muted = false;
+    
+    // B's features: orgasm system with phases and contractions
+    this.orgasm = {
+      phase: 'none', // none | buildup | peak | release | aftermath
+      contractionTimer: 0,
+      contractionPhase: 0,
+      pulseCount: 0,
+      totalPulses: 160,
+      contractionStrength: 0,
+      depthTracking: {
+        currentDepth: 0,
+        maxDepth: 0,
+        avgDepth: 0,
+        depthSamples: []
+      }
+    };
+    
+    // B's features: location-specific pleasure
+    this.pleasureLocation = 'shaft'; // shaft | glans | lobes | sac | envelope
   }
 
   setDesire(d) {
@@ -117,6 +136,60 @@ export class Pleasure {
     if (this.inRefractory) return;
     this.arousal = clamp01(this.arousal + 0.03 * clamp01(intensity));
     this._bumpPhase();
+  }
+
+  // --- B's feature: location-specific pleasure ---
+  setLocation(location) {
+    this.pleasureLocation = location;
+  }
+
+  touchLocation(intensity = 0.6, location = this.pleasureLocation) {
+    if (this.inRefractory) return;
+    // location-specific arousal gain (B's feature)
+    const LOCATION_GAIN = {
+      shaft: 0.025,
+      glans: 0.032,
+      lobes: 0.028,
+      sac: 0.026,
+      envelope: 0.024
+    };
+    this.arousal = clamp01(this.arousal + (LOCATION_GAIN[location] ?? 0.025) * clamp01(intensity) * 0.1);
+    this._bumpPhase();
+  }
+
+  strokeLocation(intensity = 0.6, location = this.pleasureLocation) {
+    if (this.inRefractory) return;
+    // location-specific stroke gain (B's feature)
+    const LOCATION_STROKE_GAIN = {
+      shaft: 0.055,
+      glans: 0.065,
+      lobes: 0.05,
+      sac: 0.048,
+      envelope: 0.045
+    };
+    this.arousal = clamp01(this.arousal + (LOCATION_STROKE_GAIN[location] ?? 0.05) * clamp01(intensity));
+    this.strokes++;
+    this._bumpPhase();
+  }
+
+  // --- B's feature: penetration depth tracking ---
+  updatePenetrationDepth(depth) {
+    const dt = this.orgasm.depthTracking;
+    dt.currentDepth = depth;
+    dt.maxDepth = Math.max(dt.maxDepth, depth);
+    dt.depthSamples.push(depth);
+    if (dt.depthSamples.length > 100) dt.depthSamples.shift();
+    // calculate running average
+    dt.avgDepth = dt.depthSamples.reduce((a, b) => a + b, 0) / dt.depthSamples.length;
+  }
+
+  getPenetrationStats() {
+    return {
+      current: this.orgasm.depthTracking.currentDepth,
+      max: this.orgasm.depthTracking.maxDepth,
+      avg: this.orgasm.depthTracking.avgDepth,
+      samples: this.orgasm.depthTracking.depthSamples.length
+    };
   }
 
   _bumpPhase() {
@@ -167,12 +240,22 @@ export class Pleasure {
   }
 
   // Trigger an immediate climax/ejaculation (also handy for console testing & player controls)
-  climax() {
+  climax({ totalPulses = 160, pulses = 6 } = {}) {
     this.arousal = 1.0;
     this.gorgeNow = 100;
     this.gorgeTo = 100;
     if (this.anat) this.anat.rebuild({ gorge: 100 });
+    
+    // B's feature: set total pulses for EjaculateFX
+    this.orgasm.totalPulses = totalPulses;
+    
     this._orgasm();
+    
+    // Trigger EjaculateFX if available
+    if (this.onEvent && this.onEvent !== (() => {})) {
+      // Schedule EjaculateFX pulses
+      this.onEvent('ejaculation_trigger', { pulses, power: 1.0 });
+    }
   }
 
   // --- every frame, after reflex.update ---
@@ -242,6 +325,9 @@ export class Pleasure {
     if (this.arousal > 0.7 && Math.random() < dt * 0.25) {
       this._sound('breath', this.arousal, false);
     }
+    
+    // --- B's feature: update orgasm ---
+    this.updateOrgasm(dt);
 
     // --- the body: gorge eases toward arousal, rebuilt through attach-anatomy ---
     this.gorgeTo = this.arousal * 100;
@@ -264,6 +350,15 @@ export class Pleasure {
     const partner = this.act?.partner || this.lastPartner;
     const role = this.act?.role || this.lastRole;
     const dur = this.act ? (performance.now() - this.act.startedAt) / 1000 : 0;
+    
+    // B's feature: start with buildup phase
+    this.orgasm.phase = 'buildup';
+    this.orgasm.contractionTimer = 0;
+    this.orgasm.contractionPhase = 0;
+    this.orgasm.pulseCount = 0;
+    this.orgasm.totalPulses = 160; // B's default
+    this.orgasm.contractionStrength = 0;
+    
     this.phase = 'climaxing';
     this._sound('climax', 1, true);
     this.onEvent('orgasm', { mode, partner, role, strokes: this.strokes, duration_s: Math.round(dur) });
@@ -284,6 +379,58 @@ export class Pleasure {
     this.lastPartner = partner;
     this.lastRole = role;
     this._climaxJitter = Math.random() * 0.06 - 0.03;
+  }
+
+  // --- B's feature: update orgasm each frame ---
+  updateOrgasm(dt) {
+    if (this.orgasm.phase === 'none') return;
+    
+    const os = this.orgasm;
+    os.contractionTimer += dt;
+    
+    // Phase transitions based on arousal and timer
+    if (this.orgasm.phase === 'buildup' && this.arousal >= 0.85) {
+      os.phase = 'peak';
+      this._sound('climax', 1, true);
+      this.onEvent('orgasm_peak', { phase: 'peak', contractionStrength: os.contractionStrength });
+    } else if (this.orgasm.phase === 'peak' && os.pulseCount >= os.totalPulses * 0.75) {
+      os.phase = 'release';
+      this.onEvent('orgasm_release', { phase: 'release', pulsesCompleted: os.pulseCount });
+    } else if (this.orgasm.phase === 'release' && os.pulseCount >= os.totalPulses) {
+      os.phase = 'aftermath';
+      this.onEvent('orgasm_aftermath', { phase: 'aftermath', refractorySec: (this.refractoryUntil - performance.now()) / 1000 });
+    }
+    
+    // Contraction pattern (B's feature)
+    if (os.phase === 'peak' || os.phase === 'release') {
+      const contractionFreq = os.phase === 'peak' ? 8 : 10; // contractions per second
+      const phase = os.contractionTimer * contractionFreq * Math.PI * 2;
+      os.contractionPhase = phase;
+      // Stronger contractions in release phase
+      os.contractionStrength = 0.5 + 0.5 * Math.sin(phase) * (os.phase === 'release' ? 1.2 : 1.0);
+      
+      // Pulse count (B's feature)
+      if (Math.sin(phase) > 0.85) {
+        os.pulseCount++;
+        this.onEvent('ejaculation_pulse', { 
+          pulse: os.pulseCount, 
+          phase: os.phase,
+          strength: os.contractionStrength 
+        });
+      }
+    }
+  }
+
+  // --- B's feature: get orgasm state ---
+  getOrgasmState() {
+    return {
+      phase: this.orgasm.phase,
+      contractionTimer: this.orgasm.contractionTimer,
+      contractionPhase: this.orgasm.contractionPhase,
+      pulseCount: this.orgasm.pulseCount,
+      totalPulses: this.orgasm.totalPulses,
+      contractionStrength: this.orgasm.contractionStrength
+    };
   }
 
   _sound(kind, intensity, climax) {
