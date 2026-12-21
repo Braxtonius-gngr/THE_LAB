@@ -182,6 +182,49 @@ export function attachAnatomy(model, spec, params = {}, opts = {}) {
     get warmth() { return current.warmth ?? 50; },
     params: () => Object.assign({}, current),
     setVisible(v) { holder.visible = v; },
+    // world-space shaft tip position and outward direction (for fluid FX), following gorge and bendShaft physics
+    tipWorld(outPos = new THREE.Vector3(), outDir = new THREE.Vector3()) {
+      holder.updateMatrixWorld(true);
+      const g = pouch.children[0], u = g?.userData;
+      const smooth = u?.shaft?.userData?.live?.smooth;
+      const posAttr = smooth?.attributes?.position;
+      const along = smooth?.userData?.along;
+      if (posAttr && along && along.length === posAttr.count) {
+        let maxA = -Infinity;
+        for (let i = 0; i < along.length; i++) if (along[i] > maxA) maxA = along[i];
+        const tipSum = new THREE.Vector3(), preSum = new THREE.Vector3();
+        let tipN = 0, preN = 0;
+        for (let i = 0; i < along.length; i++) {
+          const t = maxA > 0 ? along[i] / maxA : 0;
+          if (t >= 0.94) { tipSum.x += posAttr.getX(i); tipSum.y += posAttr.getY(i); tipSum.z += posAttr.getZ(i); tipN++; }
+          else if (t >= 0.78 && t <= 0.88) { preSum.x += posAttr.getX(i); preSum.y += posAttr.getY(i); preSum.z += posAttr.getZ(i); preN++; }
+        }
+        if (tipN > 0) {
+          tipSum.divideScalar(tipN);
+          outPos.copy(tipSum).applyMatrix4(pouch.matrixWorld);
+          if (preN > 0) {
+            preSum.divideScalar(preN).applyMatrix4(pouch.matrixWorld);
+            outDir.subVectors(outPos, preSum);
+          } else {
+            outDir.set(0, -1, 0).transformDirection(pouch.matrixWorld);
+          }
+          if (outDir.lengthSq() > 1e-8) outDir.normalize();
+          else outDir.set(0, 0, -1).transformDirection(pouch.matrixWorld);
+          return { pos: outPos, dir: outDir };
+        }
+      }
+      if (u?.shaftTip) {
+        outPos.fromArray(u.shaftTip).applyMatrix4(pouch.matrixWorld);
+        const rootW = u.shaftRoot ? new THREE.Vector3().fromArray(u.shaftRoot).applyMatrix4(pouch.matrixWorld) : holder.getWorldPosition(new THREE.Vector3());
+        outDir.subVectors(outPos, rootW);
+        if (outDir.lengthSq() > 1e-8) outDir.normalize();
+        else outDir.set(0, 0, -1).transformDirection(pouch.matrixWorld);
+        return { pos: outPos, dir: outDir };
+      }
+      holder.getWorldPosition(outPos);
+      outDir.set(0, 0, -1).transformDirection(pouch.matrixWorld).normalize();
+      return { pos: outPos, dir: outDir };
+    },
     dispose() { pouch.traverse(o => o.geometry?.dispose()); material.dispose(); holder.parent?.remove(holder); }
   };
 }

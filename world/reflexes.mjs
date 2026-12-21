@@ -19,6 +19,7 @@ export const POSES = {
   lean_counter: { bones: { Hips: [0.08, 0, 0], Spine01: [-0.12, 0, 0], Spine: [-0.05, 0, 0], LeftArm: [0.55, 0, -0.85], RightArm: [0.55, 0, 0.85], LeftForeArm: [0.3, 0, 0], RightForeArm: [0.3, 0, 0], LeftUpLeg: [0, 0, 0.06], RightUpLeg: [0, 0, -0.06] } },
   play_bass: { bones: { Spine: [0.06, 0.08, 0], Head: [0.08, 0.25, 0], LeftArm: [-0.9, 0.35, -0.55], LeftForeArm: [0, -0.9, 0.2], RightArm: [-0.55, -0.6, 0.6], RightForeArm: [0, 1.15, 0] },
     prop: { fwd: 0.3, side: 0, y: 0.5, yaw: 1.5708, roll: 1.15 } },
+  kneel: { bones: { Hips: [0.35, 0, 0], Spine: [0.3, 0, 0], Spine01: [0.22, 0, 0], Head: [-0.45, 0, 0], LeftUpLeg: [-1.15, 0, 0.08], RightUpLeg: [-1.15, 0, -0.08], LeftLeg: [1.85, 0, 0], RightLeg: [1.85, 0, 0], LeftArm: [0.15, 0, -0.2], RightArm: [0.15, 0, 0.2] } },
 };
 export function setPoses(p) { for (const k in p) if (p[k] && p[k].bones) POSES[k] = p[k]; }
 const ease = t => t * t * (3 - 2 * t);
@@ -128,13 +129,14 @@ export class Reflexes {
     else if (a.type === 'phone') this.once('phone_check', fin);
     else if (a.type === 'stretch') this.once('stretch_yawn', fin);
     else if (a.type === 'cross_arms') { this._standThen(() => { this.hold = 'cross_arms'; fin(); }); }
+    else if (a.type === 'kneel') { this._standThen(() => { this.hold = 'kneel'; fin(); }); }
     else if (a.type === 'lean_counter') { const at = this.seatFor('counter')?.[1]; this.hold = null; if (at) walk(at.pos, () => { this.model.rotation.y = at.yaw; this.hold = 'lean_counter'; }); else fin(); }
     else if (a.type === 'play_bass') this.sit('sofa', () => { this.hold = 'play_bass'; this.onHold?.('play_bass', true); fin(); });
     // eat: off to the kitchen and a moment there
     else if (a.type === 'eat') { this.hold = null; walk(spots.kitchen || this.model.position, () => this.gesture('nod', 2.5)); }
     // changing clothes: off to where he keeps them - the bed - then the page dresses him
     else if (a.type === 'change') { this.hold = null; walk(spots.bed || spots.shelf || this.model.position, () => this.onChange?.(a.outfit)); }
-    else fin();
+    else { if (a?.type && a.type !== 'idle') console.warn('[reflexes] unknown action:', a.type, a); fin(); }
   }
 
   // player: where the visitor's eyes are; other: the other person's head, when someone else is here

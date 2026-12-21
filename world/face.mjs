@@ -91,6 +91,8 @@ export class FaceRig {
   speak(frames) { this.speech = { frames, t0: performance.now() / 1000, i: 0, cur: 'sil', prev: 'sil', k: 1 }; }
   // fallback: an AnalyserNode on the voice; jaw follows loudness, mouth shape by spectral centroid
   speakAmplitude(analyser) { this.speech = { analyser, buf: new Uint8Array(analyser.frequencyBinCount) }; }
+  // held viseme for live-driven speech (e.g. voice.spoken() gives the current character)
+  setViseme(v) { this._viseme = v || null; }
   stopSpeaking() { this.speech = null; }
 
   // ---------- per-frame ----------
@@ -126,7 +128,7 @@ export class FaceRig {
     for (const id of this.ids) {
       const v = clamp01(this.target[id]);
       // blinks and visemes want to be crisp; the rest eases
-      const fast = id.startsWith('eyeBlink') || (this.speech && this._isMouth(id));
+      const fast = id.startsWith('eyeBlink') || ((this.speech || this._viseme) && this._isMouth(id));
       this.current[id] = fast ? lerp(this.current[id], v, Math.min(1, k * 3)) : lerp(this.current[id], v, k);
       const slots = this.index.get(id);
       if (slots) for (const s of slots) s.mesh.morphTargetInfluences[s.i] = this.current[id];
@@ -178,25 +180,30 @@ export class FaceRig {
   _isMouth(id) { return this.contract.groups.mouth.includes(id) || this.contract.groups.jaw.includes(id); }
 
   _applySpeech(dt) {
-    const sp = this.speech; if (!sp) return;
+    const sp = this.speech;
     const V = this.contract.visemes;
-    if (sp.frames) {
-      const t = performance.now() / 1000 - sp.t0;
-      while (sp.i < sp.frames.length && sp.frames[sp.i].t <= t) { sp.prev = sp.cur; sp.cur = sp.frames[sp.i].viseme; sp.k = 0; sp.i++; }
-      if (sp.i >= sp.frames.length && t > (sp.frames.at(-1)?.t ?? 0) + 0.25) { this.speech = null; return; }
-      sp.k = Math.min(1, sp.k + dt / 0.06); // 60 ms crossfade between visemes
-      const a = V[sp.prev] || {}, b = V[sp.cur] || {};
-      for (const id in a) this.target[id] += a[id] * (1 - sp.k);
-      for (const id in b) this.target[id] += b[id] * sp.k;
-    } else if (sp.analyser) {
-      sp.analyser.getByteFrequencyData(sp.buf);
-      let sum = 0, cen = 0;
-      for (let i = 0; i < sp.buf.length; i++) { sum += sp.buf[i]; cen += sp.buf[i] * i; }
-      const loud = Math.min(1, sum / sp.buf.length / 90), bright = sum ? cen / sum / sp.buf.length : 0;
-      // loud+dark -> 'aa'/'oh', loud+bright -> 'E'/'SS'
-      const open = V.aa, round = V.oh, wide = V.E;
-      const blend = (m, w) => { for (const id in m) this.target[id] += m[id] * w; };
-      blend(open, loud * (1 - bright) * 0.7); blend(round, loud * (1 - bright) * 0.3); blend(wide, loud * bright);
+    if (sp) {
+      if (sp.frames) {
+        const t = performance.now() / 1000 - sp.t0;
+        while (sp.i < sp.frames.length && sp.frames[sp.i].t <= t) { sp.prev = sp.cur; sp.cur = sp.frames[sp.i].viseme; sp.k = 0; sp.i++; }
+        if (sp.i >= sp.frames.length && t > (sp.frames.at(-1)?.t ?? 0) + 0.25) { this.speech = null; return; }
+        sp.k = Math.min(1, sp.k + dt / 0.06); // 60 ms crossfade between visemes
+        const a = V[sp.prev] || {}, b = V[sp.cur] || {};
+        for (const id in a) this.target[id] += a[id] * (1 - sp.k);
+        for (const id in b) this.target[id] += b[id] * sp.k;
+      } else if (sp.analyser) {
+        sp.analyser.getByteFrequencyData(sp.buf);
+        let sum = 0, cen = 0;
+        for (let i = 0; i < sp.buf.length; i++) { sum += sp.buf[i]; cen += sp.buf[i] * i; }
+        const loud = Math.min(1, sum / sp.buf.length / 90), bright = sum ? cen / sum / sp.buf.length : 0;
+        // loud+dark -> 'aa'/'oh', loud+bright -> 'E'/'SS'
+        const open = V.aa, round = V.oh, wide = V.E;
+        const blend = (m, w) => { for (const id in m) this.target[id] += m[id] * w; };
+        blend(open, loud * (1 - bright) * 0.7); blend(round, loud * (1 - bright) * 0.3); blend(wide, loud * bright);
+      }
+    } else if (this._viseme) {
+      const m = (V || {})[this._viseme] || {};
+      for (const id in m) this.target[id] += m[id];
     }
   }
 }
@@ -206,4 +213,92 @@ export function applyMindFace(face, reply) {
   if (!face) return;
   if (reply.mood) face.setMood(reply.mood);
   for (const a of reply.actions || []) if (a.type === 'express' && a.id) face.express(a.id, a.amount ?? 1, a.hold ?? 1.2);
+}
+
+// --- compat: apartment.html and lab/face.html still use the old `Face` API ---
+// (the facekit merge replaced it with FaceRig without updating the consumers).
+// This adapter loads the contract, wraps FaceRig when the body has morph targets,
+// and always provides `headAdd` so bodies without shapes still move their heads.
+// The old skin path (painted lids/brows/iris on the fused head) was dropped in
+// that merge; unshaped bodies get head motion only, or run with ?faces=1.
+export const ARKIT = [
+  'eyeBlinkLeft', 'eyeLookDownLeft', 'eyeLookInLeft', 'eyeLookOutLeft', 'eyeLookUpLeft', 'eyeSquintLeft', 'eyeWideLeft',
+  'eyeBlinkRight', 'eyeLookDownRight', 'eyeLookInRight', 'eyeLookOutRight', 'eyeLookUpRight', 'eyeSquintRight', 'eyeWideRight',
+  'jawForward', 'jawLeft', 'jawRight', 'jawOpen',
+  'mouthClose', 'mouthFunnel', 'mouthPucker', 'mouthLeft', 'mouthRight', 'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight',
+  'mouthDimpleLeft', 'mouthDimpleRight', 'mouthStretchLeft', 'mouthStretchRight', 'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper',
+  'mouthPressLeft', 'mouthPressRight', 'mouthLowerDownLeft', 'mouthLowerDownRight', 'mouthUpperUpLeft', 'mouthUpperUpRight',
+  'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+  'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight', 'noseSneerLeft', 'noseSneerRight', 'tongueOut',
+];
+
+// Map spoken character -> Oculus/Jali viseme key present in assets/face/expressions.json
+const _visemeOf = (ch) => {
+  if (!ch) return 'sil';
+  const c = ch.toLowerCase();
+  if (c === 'a' || c === 'h') return 'aa';
+  if (c === 'e') return 'E';
+  if (c === 'i' || c === 'y') return 'ih';
+  if (c === 'o') return 'oh';
+  if (c === 'u' || c === 'w') return 'ou';
+  if ('pbm'.includes(c)) return 'PP';
+  if ('fv'.includes(c)) return 'FF';
+  if ('sz'.includes(c)) return 'SS';
+  if ('td'.includes(c)) return 'DD';
+  if ('kgqcx'.includes(c)) return 'kk';
+  if ('nl'.includes(c)) return 'nn';
+  if (c === 'r') return 'RR';
+  if (c === 'j') return 'CH';
+  return 'sil';
+};
+
+export class Face {
+  constructor(model, { skin = null, THREE: _T } = {}) {
+    this.headAdd = { pitch: 0, yaw: 0, roll: 0 };
+    this.listening = false;
+    this.rig = null;
+    this.skin = skin;
+    this.has = false;
+    this.hold = {};
+    this.goal = {};
+    this.w = {};
+    this.targets = {};
+    this._mood = { valence: 0, energy: 0.5 };
+    this._spoken = null;
+    loadContract()
+      .then((c) => {
+        this.rig = new FaceRig(model, c, { smoothing: 10 });
+        this.has = this.rig.rigged;
+        this.rig.setMood(this._mood);
+      })
+      .catch(() => {});
+  }
+
+  shapes() {
+    if (!this.rig) return [];
+    return [...this.rig.index.keys()].map((name) => ({ name, arkit: ARKIT.includes(name) }));
+  }
+
+  setMood(m) {
+    if (!m) return;
+    this._mood = m;
+    this.rig?.setMood(m);
+  }
+
+  express(id, amount = 1, hold = 1.2) {
+    this.rig?.express(id, amount, hold);
+  }
+
+  update(dt, { spoken = null } = {}) {
+    const t = performance.now() / 1000;
+    const talk = spoken ? 1 : 0;
+    const listen = this.listening ? 1 : 0;
+    this.headAdd.pitch = 0.02 * Math.sin(t * 2.3) * talk + 0.03 * listen + 0.008 * Math.sin(t * 0.9);
+    this.headAdd.yaw = 0.02 * Math.sin(t * 1.4 + 1.1) * (listen || talk * 0.4);
+    this.headAdd.roll = 0.012 * Math.sin(t * 0.7 + 0.5);
+    if (this.rig) {
+      this.rig.setViseme(spoken ? _visemeOf(spoken.char) : 'sil');
+      this.rig.update(dt);
+    }
+  }
 }

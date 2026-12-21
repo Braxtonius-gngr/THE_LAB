@@ -1,5 +1,5 @@
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 const doc=await new NodeIO().registerExtensions(ALL_EXTENSIONS).read(process.argv[2]);const r=doc.getRoot();
 const sk=r.listSkins()[0];const J=new Set(sk.listJoints());
 const roots=r.listScenes()[0].listChildren();
