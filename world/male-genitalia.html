@@ -108,9 +108,7 @@ const backLight = new THREE.PointLight(0xc2d7ff, 1, 20);
 backLight.position.set(5, 5, 10);
 scene.add(backLight);
 
-const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 200);
-camera.position.set(16, 2, 22);
-camera.lookAt(0, 0, 0);
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 200);
 
 // Create anatomy
 const pouch = new THREE.Group();
@@ -128,6 +126,16 @@ material.userData = { name: 'anatomy' };
 // Build anatomy with default params
 let anatomyParams = getAnatomy();
 buildAnatomy(pouch, material, anatomyParams);
+let builtGorge = anatomyParams.gorge ?? 0;
+
+// frame the camera on the model: the engine builds in centimetres, so the part is ~0.15 m across
+{
+  const box = new THREE.Box3().setFromObject(pouch), c = box.getCenter(new THREE.Vector3());
+  const r = Math.max(0.05, box.getSize(new THREE.Vector3()).length() / 2);
+  const d = r / Math.sin(THREE.MathUtils.degToRad(35 / 2)) * 1.25;
+  camera.position.set(c.x + d * 0.55, c.y + d * 0.15, c.z + d * 0.82);
+  camera.lookAt(c);
+}
 
 // FleshSim
 const fig = { 
@@ -191,7 +199,8 @@ function updateAnatomy() {
   const tension = anatomyParams.tension || 0;
   
   // Rebuild if gorge changed significantly
-  if (Math.abs(gorge - anatomyParams.gorge) >= 2) {
+  if (Math.abs(gorge - builtGorge) >= 2) {
+    builtGorge = gorge;
     buildAnatomy(pouch, material, anatomyParams);
   }
 }
