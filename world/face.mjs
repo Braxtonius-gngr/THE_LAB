@@ -11,6 +11,7 @@
 //
 // Usage (apartment.html):
 //   const face = new FaceRig(model);                    // finds every mesh with a morphTargetDictionary
+//                                                        // (contract names, or ARKit names: eyeBlinkLeft ...)
 //   face.setMood(mood);                                  // from the mind reply
 //   face.setGaze(reflexes.gaze.yaw, reflexes.gaze.pitch) // each frame, or let update() read `reflexes`
 //   face.speak(frames)  /  face.speakAmplitude(analyser) // while his voice plays
@@ -26,6 +27,12 @@ export async function loadContract(url = CONTRACT_URL) {
   return _contract;
 }
 
+// A head exported with ARKit names (eyeBlinkLeft, mouthSmileRight; Ready Player Me, tools/face/transfer.mjs)
+// carries the same shapes under other names. Each contract id falls back to its ARKit name when the mesh
+// has no shape by the contract's own name. ARKit has one browInnerUp and one cheekPuff for both sides.
+const ARKIT_SHARED = { browInnerUp_L: 'browInnerUp', browInnerUp_R: 'browInnerUp', cheekPuff_L: 'cheekPuff', cheekPuff_R: 'cheekPuff' };
+export const arkitName = (id) => ARKIT_SHARED[id] || id.replace(/_L$/, 'Left').replace(/_R$/, 'Right');
+
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -40,14 +47,19 @@ export class FaceRig {
     // --- find morph-target meshes and map id -> [mesh, index] ---
     this.meshes = [];
     this.index = new Map(); // id -> [{ mesh, i }]
+    this.slots = [];        // each shape written once per frame: [{ mesh, i, ids }]
     model.traverse((o) => {
       if (!o.isMesh || !o.morphTargetDictionary) return;
       this.meshes.push(o);
+      const slotOf = new Map();
       for (const id of this.ids) {
-        const i = o.morphTargetDictionary[id];
+        let i = o.morphTargetDictionary[id];
+        if (i == null) i = o.morphTargetDictionary[arkitName(id)];
         if (i == null) continue;
         if (!this.index.has(id)) this.index.set(id, []);
         this.index.get(id).push({ mesh: o, i });
+        if (!slotOf.has(i)) { const s = { mesh: o, i, ids: [] }; slotOf.set(i, s); this.slots.push(s); }
+        slotOf.get(i).ids.push(id);
       }
     });
     this.rigged = this.index.size > 0;
@@ -130,8 +142,12 @@ export class FaceRig {
       // blinks and visemes want to be crisp; the rest eases
       const fast = id.startsWith('eyeBlink') || ((this.speech || this._viseme) && this._isMouth(id));
       this.current[id] = fast ? lerp(this.current[id], v, Math.min(1, k * 3)) : lerp(this.current[id], v, k);
-      const slots = this.index.get(id);
-      if (slots) for (const s of slots) s.mesh.morphTargetInfluences[s.i] = this.current[id];
+    }
+    // a shape two ids share (ARKit's one browInnerUp) takes the stronger of them
+    for (const s of this.slots) {
+      let v = 0;
+      for (const id of s.ids) if (this.current[id] > v) v = this.current[id];
+      s.mesh.morphTargetInfluences[s.i] = v;
     }
   }
 

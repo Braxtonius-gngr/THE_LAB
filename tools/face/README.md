@@ -126,7 +126,7 @@ node tools/face/transfer.mjs --from <head.glb> --to dante --tier mobile
 node tools/face/transfer.mjs --selftest --to dante                  # a made-up source, to see it run
 ```
 
-The source is any GLB whose head mesh has ARKit-named morph targets: a Ready Player Me avatar (`https://models.readyplayer.me/<avatar-id>.glb?morphTargets=ARKit`, free account), or a Faceit export of one of our own heads. Its landmarks come from its own shapes (where `eyeBlinkLeft` moves vertices is the left eye, `mouthSmileLeft` the corner, `jawOpen` the chin); the target's from the `face` anchors in [`bodies.json`](../../assets/bodies/bodies.json). The source is fitted on by a translation and a per-axis scale, every head vertex takes the nearest source deltas, the head is split into its own primitive and the shapes go on it (sparse, a few MB). Output lands in [`tools/face/out/`](out/) (git-ignored):
+The source is any GLB whose head mesh has ARKit-named morph targets: a Ready Player Me avatar (`https://models.readyplayer.me/<avatar-id>.glb?morphTargets=ARKit`, free account), or a Faceit export of one of our own heads. Its landmarks come from its own shapes (where `eyeBlinkLeft` moves vertices is the left eye, `mouthSmileLeft` the corner, `jawOpen` the chin); the target's from the `face` anchors in [`bodies.json`](../../assets/bodies/bodies.json). The source is fitted on by a translation and a per-axis scale, every head vertex takes the nearest source deltas, the head is split into a mesh of its own (a second node on the same skin, so Three.js binds it to the same skeleton) and the shapes go on it (sparse, a few MB). Only the head carries shapes, so the GPU morph texture stays head-sized; glTF also requires every primitive of one mesh to carry the same number of shapes, so body and head cannot share a mesh. Output lands in [`tools/face/out/`](out/) (git-ignored):
 
 ```bash
 node tools/face/check.mjs tools/face/out/dante-desktop.glb
@@ -139,6 +139,15 @@ If it reads right, copy it over `assets/bodies/dante/desktop.glb` (and the mobil
 ### What's in the repo now
 
 Marco and Dante have shaped heads made this way from the MPFB avatar of the TalkingHead project (CC0, public domain; [`github.com/met4citizen/TalkingHead`](https://github.com/met4citizen/TalkingHead), [`avatars/mpfb.glb`](https://github.com/met4citizen/TalkingHead/blob/main/avatars/mpfb.glb)): 52 ARKit shapes plus 15 speech visemes, landmark residuals 1-4 mm. They sit beside the plain bodies as `assets/bodies/<id>/{desktop,mobile}-face.glb` and load only with `?faces=1` (apartment and face page). Dante reads well; Marco's mouth tears into angular dark when it opens wide (his lips are one thin fold in the Meshy mesh), so talking is kept small. Faceit on Marco's own head is still the better mouth; the transfer then carries it to Dante.
+
+The shapes carry ARKit names (`eyeBlinkLeft`, `mouthSmileRight`, one `browInnerUp` and one `cheekPuff` for both sides). [`world/face.mjs`](../../world/face.mjs) falls back to the ARKit name for any contract id the mesh lacks (`eyeBlink_L` → `eyeBlinkLeft`), so all 53 ids drive these heads; a shape two ids share takes the stronger of them. Before that only the 13 jaw and mouth ids whose names are the same in both sets moved.
+
+These four files were made before the head got a mesh of its own (body and head were two primitives of one mesh, which the glTF validator rejects). [`fixmesh.mjs`](fixmesh.mjs) repaired them in place: it moves the head primitive into its own mesh and node and corrects the bounds of the sparse shapes, changing only the JSON (vertex data is byte for byte the same). Run it with `--check` on any older face file. [`test.mjs`](test.mjs) validates every face file `bodies.json` lists plus a fresh `transfer.mjs --selftest` output:
+
+```bash
+node tools/face/test.mjs                                   # needs npm install in tools/lab-fit (the validator)
+node tools/face/fixmesh.mjs --check assets/bodies/*/*-face.glb
+```
 
 ## Route 3: the Unreal era
 
