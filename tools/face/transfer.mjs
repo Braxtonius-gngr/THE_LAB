@@ -14,19 +14,22 @@
 //      is a translation and a scale per axis in the body's own frame (no rotation to get wrong);
 //   3. every target head vertex takes the delta of the nearest few source vertices, inverse-distance
 //      weighted, fading to nothing past a radius and toward the neck seam;
-//   4. the head (vertices weighted to the Head bone) is split into its own primitive, the shapes go on
-//      it as sparse morph targets, and a new GLB is written. Nothing else in the file moves.
+//   4. the head (vertices weighted to the Head bone) is split into a mesh of its own (a new node on the
+//      same skin), the shapes go on it as sparse morph targets, and a new GLB is written. Nothing else
+//      in the file moves.
 // Speech visemes (viseme_aa, viseme_PP, ... the Oculus 15) come along when the source has them.
 // The face module (world/face.mjs) then drives the shapes; its skin path keeps the eyes.
 // Normals are not morphed (lighting on a moved lip is a hair off; it is not worth the bytes).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { splitHead } from './headmesh.mjs';
 
 const ARKIT = ['eyeBlinkLeft', 'eyeLookDownLeft', 'eyeLookInLeft', 'eyeLookOutLeft', 'eyeLookUpLeft', 'eyeSquintLeft', 'eyeWideLeft', 'eyeBlinkRight', 'eyeLookDownRight', 'eyeLookInRight', 'eyeLookOutRight', 'eyeLookUpRight', 'eyeSquintRight', 'eyeWideRight', 'jawForward', 'jawLeft', 'jawRight', 'jawOpen', 'mouthClose', 'mouthFunnel', 'mouthPucker', 'mouthLeft', 'mouthRight', 'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthDimpleLeft', 'mouthDimpleRight', 'mouthStretchLeft', 'mouthStretchRight', 'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper', 'mouthPressLeft', 'mouthPressRight', 'mouthLowerDownLeft', 'mouthLowerDownRight', 'mouthUpperUpLeft', 'mouthUpperUpRight', 'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight', 'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight', 'noseSneerLeft', 'noseSneerRight', 'tongueOut'];
 
 // ---------- arguments ----------
 const args = process.argv.slice(2), opt = (k, d = null) => { const i = args.indexOf('--' + k); return i >= 0 ? (args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : true) : d; };
-const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '../..');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const toId = opt('to'), tier = opt('tier', 'desktop'), selftest = !!opt('selftest'), fromPath = opt('from');
 if (!toId || (!fromPath && !selftest)) { console.error('usage: transfer.mjs --from <head.glb> --to <body-id> [--tier desktop|mobile] [--out file.glb]   |   --selftest --to <body-id>'); process.exit(2); }
 const bodies = JSON.parse(readFileSync(resolve(ROOT, 'assets/bodies/bodies.json'), 'utf8'));
@@ -253,15 +256,19 @@ const targets = [], names = [];
 for (const n of shapeNames) {
   const D = deltas[n], idx = [], val = []; const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
   for (let h = 0; h < H; h++) { const x = D[h * 3], y = D[h * 3 + 1], z = D[h * 3 + 2]; if (Math.abs(x) + Math.abs(y) + Math.abs(z) < 1e-7) continue; idx.push(h); val.push(x, y, z); mn[0] = Math.min(mn[0], x); mn[1] = Math.min(mn[1], y); mn[2] = Math.min(mn[2], z); mx[0] = Math.max(mx[0], x); mx[1] = Math.max(mx[1], y); mx[2] = Math.max(mx[2], z); }
-  if (!idx.length) { mn.fill(0); mx.fill(0); }
-  const def = { componentType: 5126, count: H, type: 'VEC3', min: idx.length ? mn : [0, 0, 0], max: idx.length ? mx : [0, 0, 0] };
+  // vertices left out of a sparse accessor are 0, so the bounds must take 0 in too
+  if (idx.length < H) for (let c = 0; c < 3; c++) { mn[c] = Math.min(mn[c], 0); mx[c] = Math.max(mx[c], 0); }
+  const def = { componentType: 5126, count: H, type: 'VEC3', min: mn, max: mx };
   if (idx.length) def.sparse = { count: idx.length, indices: { bufferView: out.view(H > 65535 ? new Uint32Array(idx) : new Uint16Array(idx)), componentType: H > 65535 ? 5125 : 5123 }, values: { bufferView: out.view(new Float32Array(val)) } };
   targets.push({ POSITION: out.accessor(def) }); names.push(n);
 }
+// The head is a mesh of its own on a node of its own, skinned to the same skeleton. glTF wants every
+// primitive of one mesh to carry the same number of shapes, and shapes on the body would cost a morph
+// texture the size of the whole body.
 const mesh = out.json.meshes[tgt.mi], prim = mesh.primitives[tgt.pi];
 const headPrim = { attributes: attrs, indices: headIndices, targets }; if (prim.material != null) headPrim.material = prim.material; if (prim.mode != null) headPrim.mode = prim.mode;
-mesh.primitives = [{ ...prim, indices: bodyIndices }, headPrim];
-mesh.extras = { ...(mesh.extras || {}), targetNames: names }; mesh.weights = names.map(() => 0);
+mesh.primitives = mesh.primitives.map((p, i) => i === tgt.pi ? { ...prim, indices: bodyIndices } : p);
+splitHead(out.json, tgt.mi, { name: `${mesh.name || 'body'}_head`, primitives: [headPrim], weights: names.map(() => 0), extras: { targetNames: names } });
 out.write(outPath);
 const before = readFileSync(resolve(ROOT, 'assets/bodies', spec[tier] || spec.desktop)).length, after = readFileSync(outPath).length;
 console.log(`wrote ${outPath} (${(after / 1e6).toFixed(1)} MB, was ${(before / 1e6).toFixed(1)} MB): body ${bodyTris.length / 3} tris + head ${headTris.length / 3} tris with ${names.length} shapes`);
