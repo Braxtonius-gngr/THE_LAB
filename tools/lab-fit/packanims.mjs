@@ -1,9 +1,10 @@
 // Merge Meshy animation GLBs (same skeleton) into one skeleton-only pack:
 //   node packanims.mjs out.glb name1=a.glb name2=b.glb ...
 import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { prune } from '@gltf-transform/functions';
 const [,, out, ...pairs] = process.argv;
-const io = new NodeIO();
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 const items = pairs.map(p => p.split('='));
 const base = await io.read(items[0][1]); const R = base.getRoot();
 const byName = new Map(R.listNodes().map(n => [n.getName(), n]));

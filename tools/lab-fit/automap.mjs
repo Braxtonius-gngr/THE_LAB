@@ -4,8 +4,9 @@
 // are named by their place across the palm (thumb most forward).
 // Usage: node automap.mjs in.glb out.glb   (+x is the character's left; faces +z)
 import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 const [,, inp, out] = process.argv;
-const io = new NodeIO(); const doc = await io.read(inp); const r = doc.getRoot();
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS); const doc = await io.read(inp); const r = doc.getRoot();
 const joints = r.listSkins()[0].listJoints(); const J = new Set(joints);
 const P = n => n.getWorldTranslation();
 const kids = n => n.listChildren().filter(c => J.has(c));
