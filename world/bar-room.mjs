@@ -32,6 +32,13 @@ const kitchen = () => sheet(512, 408, (g, w, h) => { const roll = dice(17); g.fi
   for (let i = 0; i < 4; i++) { const x = 34 + i * 44, r = 15 + roll() * 7; g.fillStyle = '#2f2b27'; g.fillRect(x - 2, 159, 4, 34); g.beginPath(); g.arc(x, 200 + r, r, 0, 7); g.fill(); }
   g.fillStyle = '#6b6760'; g.fillRect(0, 300, w, 108); g.fillStyle = '#a39c8e'; g.fillRect(0, 294, w, 12); g.fillStyle = '#26231f'; for (const x of [262, 352, 440]) g.fillRect(x, 262, 62, 34); });
 
+// the menu, chalked on a blackboard: written here so every word is spelled right
+const menu = () => sheet(768, 1024, (g, w, h) => { const roll = dice(41), chalk = (s, x, y, size, align = 'left', c = '#ece7da') => { g.font = `${size}px 'Segoe Print', 'Bradley Hand', 'Chalkboard SE', cursive`; g.textAlign = align; g.fillStyle = c; g.fillText(s, x, y); };
+  g.fillStyle = '#1d211f'; g.fillRect(0, 0, w, h); for (let i = 0; i < 60; i++) { g.strokeStyle = `rgba(230,230,220,${0.01 + roll() * 0.025})`; g.lineWidth = 20 + roll() * 60; g.beginPath(); const y = roll() * h; g.moveTo(roll() * w * 0.4, y); g.lineTo(w * (0.5 + roll() * 0.5), y + (roll() - 0.5) * 160); g.stroke(); }
+  chalk('Tonight', w / 2, 140, 96, 'center', '#f2c879'); g.strokeStyle = '#d9d3c4'; g.lineWidth = 5; g.beginPath(); g.moveTo(210, 180); g.quadraticCurveTo(w / 2, 200, 560, 176); g.stroke();
+  [['Paloma', 11], ['Ranch Water', 10], ['Margarita', 12], ['Michelada', 8], ['Old Fashioned', 13], ['Mezcal Mule', 12]].forEach(([s, p], i) => { chalk(s, 80, 300 + i * 96, 56); chalk(String(p), w - 80, 300 + i * 96, 56, 'right'); });
+  chalk('Kitchen open till 11', w / 2, 930, 46, 'center', '#a9cfc0'); });
+
 // scene, the page's floor, ceiling and walls ({ back, front, left, right }), the room's size
 export function dressBar({ scene, floor, ceil, walls, windows = [], W, D, H }) {
   const box = (w, h, d, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; scene.add(o); return o; };
@@ -51,6 +58,9 @@ export function dressBar({ scene, floor, ceil, walls, windows = [], W, D, H }) {
   const brass = new THREE.MeshBasicMaterial({ color: 0x8f4f1c }), cord = std(0x15120f, 0.8), amber = new THREE.MeshBasicMaterial({ color: 0xb4560c, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }), lit = std(0xffe2b0, 1, 0, { emissive: 0xffc77a, emissiveIntensity: 3 });
   const curve = [[0.03, 0.135], [0.07, 0.128], [0.108, 0.1], [0.132, 0.06], [0.142, 0.015], [0.143, 0], [0.148, -0.004]].map(([x, y]) => new THREE.Vector2(x, y)), shade = new THREE.LatheGeometry(curve, 40), bulb = new THREE.SphereGeometry(0.032, 16, 12), cap = new THREE.CylinderGeometry(0.026, 0.034, 0.07, 20), ring = new THREE.TorusGeometry(0.146, 0.004, 8, 40);
   for (const lx of [-3.3, -1.45, 0.4]) { const g = new THREE.Group(), add = (geo, m, y) => { const o = new THREE.Mesh(geo, m); o.position.y = y; g.add(o); return o; }; add(shade, amber, 0).renderOrder = 2; add(bulb, lit, 0.055); add(cap, brass, 0.165); add(ring, brass, 0).rotation.x = Math.PI / 2; const top = H - 2.12 - 0.2; add(new THREE.CylinderGeometry(0.004, 0.004, top, 6), cord, 0.2 + top / 2); add(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 20), brass, H - 2.12 - 0.01); g.position.set(lx, 2.12, -0.55); scene.add(g); }
+  // the menu board on the left wall, between the bar and the booth
+  const mz = 1.1, my = 1.75, slate = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 1.12), std(0xffffff, 0.95, 0, { map: tex(menu(), 1, 1) })); slate.position.set(-W / 2 + 0.03, my, mz); slate.rotation.y = Math.PI / 2; slate.receiveShadow = true; scene.add(slate);
+  for (const s of [-1, 1]) { box(0.05, 1.26, 0.07, -W / 2 + 0.025, my, mz + s * 0.455, wood); box(0.05, 0.07, 0.84, -W / 2 + 0.025, my + s * 0.595, mz, wood); }
   // the pass: a lit opening in the back wall, a steel shelf, a heat lamp over it and the tickets on their rail
   const px = 3.72, z = -D / 2, steel = std(0xb9bbbd, 0.38, 0.75), w = 1.2, y0 = 1.02, h = 0.95;
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(w, h), std(0x000000, 1, 0, { emissive: 0xffffff, emissiveMap: tex(kitchen(), 1, 1), emissiveIntensity: 0.9 })); glow.position.set(px, y0 + h / 2, z + 0.012); scene.add(glow);
