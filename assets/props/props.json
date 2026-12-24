@@ -1016,6 +1016,22 @@
    "desktop": "b-icemachine/desktop.glb",
    "mobile": "b-icemachine/mobile.glb",
    "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-ceilingfan",
+   "size": [
+    1.237,
+    0.4,
+    1.239
+   ],
+   "bakeScale": [
+    1.24,
+    1.078,
+    1.24
+   ],
+   "desktop": "b-ceilingfan/desktop.glb",
+   "mobile": "b-ceilingfan/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
   }
  ]
 }

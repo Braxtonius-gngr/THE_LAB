@@ -179,6 +179,7 @@ export const PLACES = {
       // the street door, a plant in the corner (the windows' frames are built in bar-room.mjs: the lab's window has solid glass)
       { id: 'door',          x: W / 2 - 0.095, z: 2.5, ry: -Math.PI / 2 },
       { id: 'plant',         x: 3.95, z: 1.35, ry: 0.6 },
+      { id: 'b-ceilingfan',  x: 0.9, y: H - 0.4, z: 1.6, ry: 0.3, shadow: false },   // between two beams, over the tables
     ],
     lights: (scene, W, D, H) => {
       scene.add(new THREE.HemisphereLight(0xf0dcc0, 0x3a261a, 0.5));
