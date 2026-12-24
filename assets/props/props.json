@@ -856,6 +856,166 @@
    "desktop": "d-veladora/desktop.glb",
    "mobile": "d-veladora/mobile.glb",
    "source": "Meshy AI agent, 2026-11-07 (Dante's place)"
+  },
+  {
+   "id": "b-barcounter",
+   "size": [
+    2.4,
+    1.07,
+    0.932
+   ],
+   "bakeScale": [
+    2.406,
+    2.539,
+    2.157
+   ],
+   "desktop": "b-barcounter/desktop.glb",
+   "mobile": "b-barcounter/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-barstool",
+   "size": [
+    0.496,
+    0.76,
+    0.497
+   ],
+   "bakeScale": [
+    0.646,
+    0.76,
+    0.646
+   ],
+   "desktop": "b-barstool/desktop.glb",
+   "mobile": "b-barstool/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-backbar",
+   "size": [
+    2.4,
+    2.2,
+    0.968
+   ],
+   "bakeScale": [
+    2.546,
+    2.229,
+    1.895
+   ],
+   "desktop": "b-backbar/desktop.glb",
+   "mobile": "b-backbar/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-station",
+   "size": [
+    1.183,
+    0.9,
+    0.6
+   ],
+   "bakeScale": [
+    1.183,
+    1.029,
+    1.062
+   ],
+   "desktop": "b-station/desktop.glb",
+   "mobile": "b-station/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-taps",
+   "size": [
+    0.32,
+    0.55,
+    0.245
+   ],
+   "bakeScale": [
+    0.632,
+    0.55,
+    0.632
+   ],
+   "desktop": "b-taps/desktop.glb",
+   "mobile": "b-taps/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-kitchendoor",
+   "size": [
+    0.9,
+    2.1,
+    0.293
+   ],
+   "bakeScale": [
+    1.814,
+    2.119,
+    1.801
+   ],
+   "desktop": "b-kitchendoor/desktop.glb",
+   "mobile": "b-kitchendoor/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-twotop",
+   "size": [
+    0.735,
+    0.76,
+    0.735
+   ],
+   "bakeScale": [
+    0.734,
+    0.864,
+    0.734
+   ],
+   "desktop": "b-twotop/desktop.glb",
+   "mobile": "b-twotop/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-bistrochair",
+   "size": [
+    0.45,
+    0.85,
+    0.5
+   ],
+   "bakeScale": [
+    0.796,
+    0.852,
+    0.842
+   ],
+   "desktop": "b-bistrochair/desktop.glb",
+   "mobile": "b-bistrochair/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-booth",
+   "size": [
+    1.239,
+    1.1,
+    0.7
+   ],
+   "bakeScale": [
+    1.272,
+    1.106,
+    0.961
+   ],
+   "desktop": "b-booth/desktop.glb",
+   "mobile": "b-booth/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-icemachine",
+   "size": [
+    0.76,
+    1,
+    0.892
+   ],
+   "bakeScale": [
+    1.031,
+    1.071,
+    0.91
+   ],
+   "desktop": "b-icemachine/desktop.glb",
+   "mobile": "b-icemachine/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
   }
  ]
 }
