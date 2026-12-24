@@ -1032,6 +1032,22 @@
    "desktop": "b-ceilingfan/desktop.glb",
    "mobile": "b-ceilingfan/mobile.glb",
    "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-busbin",
+   "size": [
+    0.48,
+    0.3,
+    0.33
+   ],
+   "bakeScale": [
+    0.977,
+    1.001,
+    1.007
+   ],
+   "desktop": "b-busbin/desktop.glb",
+   "mobile": "b-busbin/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
   }
  ]
 }

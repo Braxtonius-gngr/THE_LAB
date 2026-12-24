@@ -153,6 +153,7 @@ export const PLACES = {
       { id: 'b-backbar',     x: -2.7, z: -D / 2 + 0.49, ry: 0 },
       { id: 'b-backbar',     x: -0.29, z: -D / 2 + 0.49, ry: 0 },
       { id: 'b-icemachine',  x: 1.42, z: -D / 2 + 0.46, ry: 0 },
+      { id: 'b-busbin',      x: 1.42, y: 1.0, z: -D / 2 + 0.46, ry: 0, shadow: false },   // on the ice machine
       { id: 'b-station',     x: -1.5, z: -1.38, ry: Math.PI },
       { id: 'b-barcounter',  x: -2.7, z: -0.6, ry: 0 },
       { id: 'b-barcounter',  x: -0.29, z: -0.6, ry: 0 },
