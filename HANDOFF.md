@@ -93,6 +93,9 @@ python3 -m http.server 8765     # repo root
 - To add one to the repo for good: `node tools/character/add.mjs <file.character.glb>`. This repo is public, so never do that with a real person's likeness without their yes.
 - What the model brings is kept: separate pieces (clothes, hair, glasses; each can be switched off), face shapes, and its own skeleton with fingers. `labNames` reads Mixamo, Unreal, Blender and VRM bone names; a skeleton it can't read falls back to the dots. Loose pieces follow the bone they hang from, or copy Marco's skin.
 - Face shapes named the ARKit way (`eyeBlinkLeft`) or by our own contract are driven by `world/face.mjs`, so he blinks. Other names are kept and move only by the slider.
+- Switches: each part (head, body, arms, hands, legs) uses the model's own rigging or the lab's. `strain` bends the character in a few hard poses, and `rigBest` moves a part to the lab's rigging when its own stretches over 70 mm (sound bodies stay under 45). The owner's pick always wins.
+- Pieces and the face can be switched off. That is a note in the file (`asset.extras.lab.off`), so nothing is deleted and it can be switched back on.
+- A model with a readable skeleton is made in one go, with no dots.
 - What it doesn't bring is not made up: no garments, face shapes or finger bones are added. A new character has no mind, so it can't live in the world pages yet.
 - Clothes modelled as one piece with the body can't be taken off, and there may be no body under separate ones.
 - Test: `node tools/character/test.mjs` (about 30 s, no installs). Not tried yet: a real scan, a real wish model, or a real rigged download.
