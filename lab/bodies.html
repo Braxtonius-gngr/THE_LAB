@@ -23,6 +23,7 @@
   <button class="chip" id="pose">Pose test</button>
   <button class="chip" id="motion">Motion</button>
   <select class="chip" id="anim"><option value="">Animation: none</option></select>
+  <span id="pieces"></span>
   <button class="chip" id="anat" hidden>Anatomy</button>
   <button class="chip" id="reroll" hidden title="Same body, a new man drawn about his baseline">🎲 New roll</button>
   <button class="chip on" id="phys" hidden>Physics</button>
@@ -192,6 +193,9 @@ async function show() {
     anat.setVisible(anatOn);
   }
   await fillOutfits(b);
+  // a saved character that came in pieces (clothes, hair, glasses): each can be switched off
+  const parts = []; if (b.glb) current.traverse(o => { if (o.isMesh) parts.push(o); });
+  document.getElementById('pieces').replaceChildren(...(parts.length > 1 ? parts : []).map(o => { const c = document.createElement('button'); c.className = 'chip on'; c.textContent = o.name.replace(/_/g, ' ') || 'Piece'; c.setAttribute('aria-pressed', 'true'); c.onclick = () => { o.visible = !o.visible; c.classList.toggle('on', o.visible); c.setAttribute('aria-pressed', o.visible); }; return c; }));
   anatBtn.hidden = presetSel.hidden = physBtn.hidden = rerollBtn.hidden = !b.anatomy; physBtn.classList.add('on'); anatBtn.classList.toggle('on', anatOn);
   let tris = 0;
   current.traverse(o => { if (o.isMesh) { o.castShadow = true; tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; } });

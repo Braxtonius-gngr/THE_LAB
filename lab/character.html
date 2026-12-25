@@ -43,6 +43,7 @@
   <button class="chip" id="turn">Turn it</button><button class="chip" id="tip">Tip it over</button><button class="chip" id="again">Find joints again</button>
   <label class="chip"><input type="checkbox" id="both" checked style="margin-right:8px">Move both sides</label>
   <label>Height <input type="number" id="height" min="50" max="260" step="1" value="178"> cm</label>
+  <label class="chip" id="ownBar" hidden><input type="checkbox" id="own" checked style="margin-right:8px">Use its own skeleton</label>
   <button class="chip go" id="make">Make character</button>
 </div>
 <main>
@@ -55,6 +56,12 @@
     <label>Name <input type="text" id="name" maxlength="40" autocomplete="off"></label>
     <button class="chip go" id="save">Save to my lab</button><button class="chip" id="down">Download file</button>
   </div>
+  <div id="extras" hidden>
+    <h2>What came with it</h2><p class="dim" id="came"></p>
+    <div class="row" id="pieces"></div>
+    <div class="row" id="faceBar"><label class="dim">Face <select class="chip" id="shape"></select></label><input type="range" id="amount" min="0" max="1" step="0.01" value="0" aria-label="How much of that face shape"></div>
+    <div class="row" id="handBar"><label class="dim">Curl fingers <input type="range" id="curl" min="0" max="1" step="0.01" value="0"></label></div>
+  </div>
   <h2>Your characters</h2><div id="mine"></div>
   <p class="dim">Saved on this device only, never uploaded. To use one on another device, download its file and open it there with Choose model. Use models of adults only, and of real people only when they have said yes.</p>
 </section>
@@ -62,13 +69,14 @@
 import * as T from '../assets/vendor/three/three.module.js';
 import { GLTFLoader } from '../assets/vendor/three/three.addons.js';
 import { captureRest, retargetClip, clipLabel } from '../world/retarget.mjs';
+import { FaceRig, loadContract } from '../world/face.mjs';
 import * as M from './match.mjs';
 import * as C from './character.mjs';
-import { listMine, saveMine, removeMine, getMine, download } from './my-characters.mjs';
+import { listMine, saveMine, removeMine, download } from './my-characters.mjs';
 
 const $ = id => document.getElementById(id), say = t => { $('step').textContent = t; }, loader = new GLTFLoader();
 const nice = n => { const m = /^(Left|Right)(.*)/.exec(n); return m ? `${m[1]} ${C.LABEL[m[2]]}` : 'Base of the neck'; };
-let src = null, mesh = null, grid = null, points = null, quarter = 0, tip = 0, made = null, busy = false, from = 'upload', template = null, packs = null, turnNo = 0;
+let own = null, src = null, mesh = null, grid = null, points = null, quarter = 0, tip = 0, made = null, busy = false, from = 'upload', template = null, packs = null, turnNo = 0;
 
 // ---------- the two views ----------
 let left, right;
@@ -91,7 +99,7 @@ function showLeft() {
   left.g.add(new T.Mesh(g, new T.MeshStandardMaterial({ color: '#b9b2a6', roughness: .8, side: T.DoubleSide }))); drawLeft();
 }
 function dots() {
-  $('dots').replaceChildren(...(points ? C.POINTS : []).map(n => {
+  $('dots').replaceChildren(...(points && !ownOn() ? C.POINTS : []).map(n => {
     const d = document.createElement('button'); d.className = 'dot' + (n.startsWith('Right') ? ' r' : ''); d.dataset.n = n; d.title = nice(n); d.setAttribute('aria-label', `${nice(n)}: drag, or use the arrow keys`);
     let at = null;
     d.onpointerdown = e => { if (busy) return; d.setPointerCapture(e.pointerId); at = [e.clientX, e.clientY, ...points[n]]; say(`${nice(n)}: put it in the middle of the joint.`); };
@@ -107,25 +115,27 @@ function move(n, x, y) {
   if (o && $('both').checked) points[o] = C.inside(grid, points[o][0] - dx, points[o][1] + dy);
   drawLeft();
 }
-const ready = () => say(points ? 'Check the dots: neck, shoulders, elbows, wrists, hips, knees, ankles. Drag any that are off, then press Make character.' : 'Choose a model to start.');
+const ownOn = () => !!own && $('own').checked;
+const ready = () => say(ownOn() ? `This model brings its own skeleton${own.fingers ? ', fingers included' : ''}, so there are no dots to place. Press Make character.` : points ? 'Check the dots: neck, shoulders, elbows, wrists, hips, knees, ankles. Drag any that are off, then press Make character.' : 'Choose a model to start.');
 
 // ---------- opening a model ----------
 function setUp(findAgain = true) {
-  const typed = parseFloat($('height').value) / 100, height = typed >= .5 && typed <= 2.6 ? typed : 1.78;
+  const typed = parseFloat($('height').value) / 100, height = typed >= .5 && typed <= 2.6 ? typed : 1.78; if (ownOn()) ({ quarter, tip } = C.upright(own));
   mesh = C.stand(src, { height, quarter, tip }); mesh.half = 0; for (let i = 0; i < mesh.pos.length; i += 3) mesh.half = Math.max(mesh.half, Math.abs(mesh.pos[i])); mesh.half += .04;
   const old = points && !findAgain ? points : null, was = old && grid.height; grid = C.outline(mesh);
-  if (old) points = Object.fromEntries(Object.entries(old).map(([k, p]) => [k, p.map(x => x * height / was)]));
+  if (ownOn()) points = C.ownPoints(own, mesh);
+  else if (old) points = Object.fromEntries(Object.entries(old).map(([k, p]) => [k, p.map(x => x * height / was)]));
   else { const q = C.guess(grid); points = q.points; if (q.assumed.length) setTimeout(() => say(`Could not make out the ${q.assumed.join(' and ')}, so those dots are only a rough guess. Drag them onto the joints. If the model is lying down or side-on, press Tip it over or Turn it.`)); }
   showLeft(); dots(); refresh(); ready();
 }
 function setModel(m, label, kind) {
   if (m.tri.length > 3e6) throw new Error('it has over a million triangles. Export a lighter version');
-  src = m; from = kind; quarter = tip = 0; points = null; clearMade(); $('name').value = label; setUp();
+  src = m; own = C.ownSkeleton(m); $('own').checked = true; from = kind; quarter = tip = 0; points = null; clearMade(); $('name').value = label; setUp();
 }
 async function openGlb(buf, label, kind) {
   const note = C.about(buf);
-  if (note) { made = { glb: new Uint8Array(buf), heightM: +note.heightM || 0, source: String(note.source || 'upload') }; src = mesh = points = null; wipe(left.g); dots(); left.r.render(left.scene, left.cam); $('name').value = String(note.name || label).slice(0, 40); await preview(); say('This file is already a character. Save it to keep it on this device.'); return; }
-  setModel(M.readGlb(buf), label, kind);
+  if (note) { made = { glb: new Uint8Array(buf), heightM: +note.heightM || 0, source: String(note.source || 'upload') }; own = src = mesh = points = null; wipe(left.g); dots(); left.r.render(left.scene, left.cam); $('name').value = String(note.name || label).slice(0, 40); await preview(); say('This file is already a character. Save it to keep it on this device.'); return; }
+  setModel(M.readGlb(buf, { all: true }), label, kind);
 }
 const tidy = n => n.replace(/\.(character\.)?(glb|obj)$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 40);
 async function busyWith(text, act, oops) {
@@ -140,26 +150,48 @@ let wishes = [];
   $('wish').replaceChildren(new Option(note, ''), ...wishes.map((w, i) => new Option(String(w.prompt || 'Untitled').slice(0, 40), i)));
 })();
 $('wish').onchange = e => { const w = wishes[+e.target.value]; if (e.target.value === '' || !w) return; busyWith('Loading that model…', async () => { const r = await fetch(w.glb_url); if (!r.ok) throw new Error(`file not found (${r.status})`); await openGlb(await r.arrayBuffer(), String(w.prompt || 'Wish').slice(0, 40), 'wish'); }, 'Could not load that model'); };
-$('turn').onclick = () => { quarter = (quarter + 1) % 4; setUp(); }; $('tip').onclick = () => { tip = (tip + 1) % 4; setUp(); }; $('again').onclick = () => setUp(); $('height').onchange = () => { if (src) setUp(false); };
+$('turn').onclick = () => { quarter = (quarter + 1) % 4; setUp(); }; $('tip').onclick = () => { tip = (tip + 1) % 4; setUp(); }; $('again').onclick = () => setUp(); $('own').onchange = () => { points = null; setUp(); }; $('height').onchange = () => { if (src) setUp(false); };
 
 // ---------- making and showing the character ----------
 async function make() {
   if (!template) { const r = await fetch('../assets/bodies/adult-base-01/mobile.glb'); if (!r.ok) throw new Error(`the lab skeleton did not load (${r.status})`); template = C.templateOf(M.readGlb(await r.arrayBuffer())); }
-  const c = C.rig(template, mesh, points), glb = C.writeGlb(src, c, { name: $('name').value.trim() || 'Character', source: from });
-  made = { glb, heightM: C.about(glb).heightM, source: from, raw: c }; await preview(); say('Done. Try a few moves. If a joint bends in the wrong place, drag its dot and make it again.');
+  const c = ownOn() ? C.rigOwn(template, mesh, own) : C.rig(template, mesh, points), glb = C.writeGlb(src, c, { name: $('name').value.trim() || 'Character', source: from });
+  made = { glb, heightM: C.about(glb).heightM, source: from, raw: c }; await preview(); say(ownOn() ? 'Done, on its own skeleton. Try a few moves. If it bends wrongly, untick Use its own skeleton and place the dots instead.' : 'Done. Try a few moves. If a joint bends in the wrong place, drag its dot and make it again.');
 }
 $('make').onclick = () => busyWith('Fitting the skeleton…', make, 'Could not make it');
 let model = null, mixer = null, rest = null, yaw = .4;
-function clearMade() { made = null; model = mixer = null; wipe(right.g); }
+let face = null, faced = [], digits = [];
+function clearMade() { made = null; face = null; faced = []; digits = []; model = mixer = null; wipe(right.g); }
 async function preview() {
   const mine = ++turnNo, g = await loader.parseAsync(made.glb.buffer.slice(made.glb.byteOffset, made.glb.byteOffset + made.glb.byteLength), ''); if (mine !== turnNo) return;
-  wipe(right.g); model = g.scene; model.updateMatrixWorld(true); model.traverse(o => { o.frustumCulled = false; }); rest = captureRest(model); mixer = new T.AnimationMixer(model); right.g.add(model);
+  wipe(right.g); model = g.scene; model.updateMatrixWorld(true); model.traverse(o => { o.frustumCulled = false; }); rest = captureRest(model); mixer = new T.AnimationMixer(model); right.g.add(model); await extras(g.parser.json);
   if (!packs) {
     packs = []; const got = await Promise.all(['meshy-pack-01', 'meshy-pack-02'].map(n => loader.loadAsync(`../assets/anims/${n}.glb`).catch(() => null)));
     for (const p of got) if (p) { const r = captureRest(p.scene, { allNodes: true }); for (const c of p.animations) packs.push([c, r]); }
     $('clip').replaceChildren(new Option('Stand still', ''), ...packs.map(([c], i) => new Option(clipLabel(c.name), i))); const w = packs.findIndex(([c]) => c.name === 'Walking'); $('clip').value = w < 0 ? '' : w;
   }
   play();
+}
+// ---------- what the model brought along: pieces, face shapes, fingers ----------
+async function extras(json) {
+  const list = []; model.traverse(o => { if (o.isMesh) list.push(o); }); faced = list.filter(o => o.morphTargetDictionary); const names = [...new Set(faced.flatMap(o => Object.keys(o.morphTargetDictionary)))];
+  // the lab can blink, look and speak with shapes it knows by name; the others can still be moved by hand
+  face = null; if (names.length) try { const f = new FaceRig(model, await loadContract()); if (f.rigged) face = f; } catch { /* by hand only */ }
+  digits = []; const v = o => o.getWorldPosition(new T.Vector3());
+  for (const s of ['Left', 'Right']) {
+    const b = n => rest[s + 'Hand' + n]?.bone, hand = b(''), i = b('Index1'), p = b('Pinky1') || b('Ring1') || b('Middle1'); if (!hand || !i || !p) continue;
+    const h = v(hand), palm = v(i).sub(h).cross(v(p).sub(h)).multiplyScalar(s === 'Left' ? -1 : 1).normalize();
+    for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) for (let k = 1; k <= 3 && b(f + k); k++) { const o = b(f + k), next = b(f + (k + 1)), d = (next ? v(next).sub(v(o)) : v(o).sub(v(o.parent))).normalize(), q = o.parent.getWorldQuaternion(new T.Quaternion()).invert(); digits.push({ o, q: rest[s + 'Hand' + f + k].q, axis: d.cross(palm).normalize().applyQuaternion(q), deg: [60, 80, 50][k - 1] }); }
+  }
+  const known = face ? face.index.size : 0, has = [list.length > 1 ? `${list.length} separate pieces` : 'one piece, so any clothes are part of the body', names.length ? `${names.length} face shapes${face?.index.has('eyeBlink_L') ? ', and it blinks by itself' : known ? ', some of which the lab can drive' : ', with names the lab does not use, so only the slider moves them'}` : 'no face shapes', digits.length ? 'fingers that bend' : 'no finger bones'];
+  $('came').textContent = `${has.join('; ')}.`.replace(/^./, c => c.toUpperCase());
+  $('pieces').replaceChildren(...(list.length > 1 ? list : []).map(o => { const l = document.createElement('label'), c = document.createElement('input'); l.className = 'chip'; c.type = 'checkbox'; c.checked = true; c.style.marginRight = '8px'; c.onchange = () => { o.visible = c.checked; }; l.append(c, o.name.replace(/_/g, ' ') || 'Piece'); return l; }));
+  $('shape').replaceChildren(...names.map(n => new Option(n))); const smile = names.find(n => /jawOpen|smile/i.test(n)); if (smile) $('shape').value = smile; $('amount').value = $('curl').value = 0; $('faceBar').hidden = !names.length; $('handBar').hidden = !digits.length;
+}
+$('shape').onchange = () => { $('amount').value = 0; };
+function live(dt) {
+  if (faced.length) { for (const o of faced) o.morphTargetInfluences.fill(0); face?.update(dt); const n = $('shape').value, a = +$('amount').value; if (a) for (const o of faced) { const i = o.morphTargetDictionary[n]; if (i !== undefined) o.morphTargetInfluences[i] = a; } }
+  const a = +$('curl').value; for (const d of digits) d.o.quaternion.setFromAxisAngle(d.axis, a * d.deg * Math.PI / 180).multiply(d.q);
 }
 function play() {
   if (!mixer) return; mixer.stopAllAction(); for (const r of Object.values(rest)) { r.bone.quaternion.copy(r.q); r.bone.position.copy(r.p); }
@@ -170,7 +202,7 @@ $('clip').onchange = play;
 let last = performance.now();
 right.r.setAnimationLoop(now => {
   const dt = Math.min(.05, (now - last) / 1000); last = now; if (!model) { if (right.dirty !== false) { right.size(); right.r.render(right.scene, right.cam); right.dirty = false; } return; } right.dirty = true;
-  mixer.update(dt); right.g.rotation.y = yaw; const [w, h] = right.size(), H = made.heightM || 1.8; right.cam.aspect = w / h; right.cam.updateProjectionMatrix(); const d = H * Math.max(2.5, 1.9 * h / w); right.cam.position.set(0, H * .6, d); right.cam.lookAt(0, H * .5, 0); right.r.render(right.scene, right.cam);
+  mixer.update(dt); live(dt); right.g.rotation.y = yaw; const [w, h] = right.size(), H = made.heightM || 1.8; right.cam.aspect = w / h; right.cam.updateProjectionMatrix(); const d = H * Math.max(2.5, 1.9 * h / w); right.cam.position.set(0, H * .6, d); right.cam.lookAt(0, H * .5, 0); right.r.render(right.scene, right.cam);
 });
 
 // ---------- keeping it ----------
@@ -188,10 +220,10 @@ async function mine() {
   }));
 }
 function refresh() {
-  for (const i of ['turn', 'tip', 'again', 'make']) $(i).disabled = busy || !src; for (const i of ['file', 'wish', 'example', 'save', 'down', 'height']) $(i).disabled = busy;
+  for (const i of ['turn', 'tip', 'again']) $(i).disabled = busy || !src || ownOn(); $('make').disabled = busy || !src; $('own').disabled = busy; $('ownBar').hidden = !own; $('extras').hidden = !made; for (const i of ['file', 'wish', 'example', 'save', 'down', 'height']) $(i).disabled = busy;
   $('fix').hidden = !src; $('empty').hidden = !!mesh; $('empty2').hidden = $('saveBar').hidden = !made; $('empty2').hidden = !!made; $('refCap').hidden = !mesh;
 }
 addEventListener('resize', () => { drawLeft(); right.dirty = true; });
 drawLeft(); refresh(); mine(); ready();
-window.__character = { get made() { return made; }, get points() { return points; }, get rest() { return rest; } };   // (for tests)
+window.__character = { get made() { return made; }, get points() { return points; }, get rest() { return rest; }, get own() { return own; }, get face() { return face; }, get faced() { return faced; }, get digits() { return digits; } };   // (for tests)
 </script></body></html>
