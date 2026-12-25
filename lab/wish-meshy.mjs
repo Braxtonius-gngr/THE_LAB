@@ -24,6 +24,13 @@ export async function checkMeshy() {
   return meshy;
 }
 
+// everything finished so far, newest first (lab/match.html offers these as references)
+export async function finishedWishes() {
+  const r = await fetch(`${URL_}?list=1&limit=100`, { headers: H }), d = await r.json();
+  if (!r.ok) throw new Error(d.error || `the wish function answered ${r.status}`);
+  return (d.wishes || []).filter(w => w.status === 'done' && w.glb_url && !w.test);
+}
+
 const loader = new GLTFLoader();
 // raw: the wish as typed; known: the built-in library can make it; progress(text): a line for the status pill
 async function generate(raw, { known = false, progress = () => {} } = {}) {
