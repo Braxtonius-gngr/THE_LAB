@@ -862,12 +862,12 @@
    "size": [
     2.4,
     1.07,
-    0.932
+    0.96
    ],
    "bakeScale": [
-    2.406,
-    2.539,
-    2.157
+    2.403,
+    2.581,
+    2.194
    ],
    "desktop": "b-barcounter/desktop.glb",
    "mobile": "b-barcounter/mobile.glb",
