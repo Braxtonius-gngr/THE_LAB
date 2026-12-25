@@ -167,6 +167,7 @@ export const PLACES = {
       { id: 'pintglass',     x: 0.17,  y: 1.07, z: -0.67, ry: 2, shadow: false },
       { id: 'liquorbottle',  x: -1.75, y: 1.07, z: -0.9, ry: 0.8, shadow: false },
       { id: 'beerbottle',    x: -3.3,  y: 1.07, z: -0.42, ry: 0, shadow: false },
+      { id: 'b-register',    x: -1.05, y: 1.06, z: -D / 2 + 0.76, ry: 0, shadow: false },
       { id: 'd-speakerdock', x: -3.5,  y: 1.06, z: -D / 2 + 0.72, ry: 0.2, shadow: false },
       // six stools along the guests' side
       ...[-3.5, -2.76, -2.02, -1.28, -0.54, 0.2].map(x => ({ id: 'b-barstool', x, z: 0.28, ry: Math.PI })),
