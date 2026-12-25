@@ -34,7 +34,7 @@ const unit = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]
 
 // ---------- files ----------
 const COMP = { 5120: [1, 'getInt8', 127], 5121: [1, 'getUint8', 255], 5122: [2, 'getInt16', 32767], 5123: [2, 'getUint16', 65535], 5125: [4, 'getUint32', 1], 5126: [4, 'getFloat32', 1] };
-const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+export const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 
 function mul(a, b) {
   const o = new Array(16).fill(0);
@@ -51,6 +51,8 @@ function local(n) {
 const put = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 
 // GLB -> { pos, tri, joints: {name: [x,y,z]}, names, who, amt } (who/amt: four bones per vertex), posed as the file stands.
+// Also what lab/character.mjs needs to write the model out again: the file's own description, its data, each
+// piece's place in pos, and every node's full transform (`world`, by name).
 export function readGlb(buffer) {
   const v = new DataView(buffer);
   if (buffer.byteLength < 20 || v.getUint32(0, true) !== 0x46546c67) throw new Error('This is not a GLB file.');
@@ -67,7 +69,7 @@ export function readGlb(buffer) {
   const walk = (i, up) => { world[i] = mul(up, local(g.nodes[i])); (g.nodes[i].children || []).forEach(c => walk(c, world[i])); };
   (g.scenes[g.scene || 0].nodes).forEach(i => walk(i, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
   g.nodes.forEach((n, i) => { if (n.name && world[i]) joints[n.name] = world[i].slice(12, 15); });
-  const pos = [], tri = [], who = [], amt = [], names = [];
+  const pos = [], tri = [], who = [], amt = [], names = [], parts = [];
   g.nodes.forEach((n, i) => {
     if (n.mesh === undefined || !world[i]) return;
     const skin = n.skin === undefined ? null : g.skins[n.skin];
@@ -79,7 +81,7 @@ export function readGlb(buffer) {
     }
     for (const p of g.meshes[n.mesh].primitives) {
       if (p.mode !== undefined && p.mode !== 4) continue;
-      const P = read(p.attributes.POSITION), base = pos.length / 3, count = P.length / 3;
+      const P = read(p.attributes.POSITION), base = pos.length / 3, count = P.length / 3, first = tri.length;
       const J = skin && read(p.attributes.JOINTS_0), W = skin && read(p.attributes.WEIGHTS_0);
       for (let k = 0; k < count; k++) {
         let q = [0, 0, 0];
@@ -94,10 +96,11 @@ export function readGlb(buffer) {
       }
       if (p.indices === undefined) for (let k = 0; k < count; k++) tri.push(base + k);
       else for (const k of read(p.indices)) tri.push(base + k);
+      parts.push({ base, count, first, last: tri.length, attributes: p.attributes, material: p.material });
     }
   });
   if (!tri.length) throw new Error('No surface found in this file.');
-  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), joints, names, who, amt };
+  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), joints, names, who, amt, parts, json: g, data: new Uint8Array(buffer, bin), read, world: Object.fromEntries(g.nodes.map((n, i) => [n.name, world[i]]).filter(x => x[0] && x[1])), up: Object.fromEntries(g.nodes.flatMap(n => (n.children || []).map(c => [g.nodes[c].name, n.name]))) };
 }
 
 export function readObj(text) {

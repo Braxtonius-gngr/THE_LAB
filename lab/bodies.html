@@ -98,7 +98,11 @@ addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); cam.aspec
 const info = document.getElementById('info'), pick = document.getElementById('pick');
 const loader = new GLTFLoader();
 const list = await (await fetch('../assets/bodies/bodies.json')).json();
-for (const b of list) pick.add(new Option(b.name, b.id));
+// characters you made (lab/character.html), kept on this device
+const esc = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+try { for (const c of await (await import('./my-characters.mjs')).listMine()) list.push({ id: c.id, name: esc(c.name), plain: c.name, glb: c.glb, rigged: true, notes: 'Your own character, saved on this device.' }); } catch (_) { /* no storage here: just the lab's own */ }
+for (const b of list) pick.add(new Option(b.plain || b.name, b.id));
+{ const want = new URLSearchParams(location.search).get('body'); if (list.some(b => b.id === want)) pick.value = want; }
 let quality = isPhone ? 'mobile' : 'desktop', current = null, anat = null, anatOn = true;
 // animation library: clips on a source skeleton, retargeted onto whichever body is shown
 const animSel = document.getElementById('anim');
@@ -173,7 +177,7 @@ async function show() {
   document.querySelectorAll('[data-q]').forEach(el => el.classList.toggle('on', el.dataset.q === quality));
   info.textContent = 'Loading…';
   const t0 = performance.now();
-  const gltf = await loader.loadAsync('../assets/bodies/' + b[quality]);
+  const gltf = b.glb ? await loader.parseAsync(b.glb, '') : await loader.loadAsync('../assets/bodies/' + b[quality]);
   if (anat) { anat.dispose(); anat = null; }
   if (current) { scene.remove(current); current.traverse(o => { o.geometry?.dispose(); }); }
   current = gltf.scene;

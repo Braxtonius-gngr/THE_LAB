@@ -24,6 +24,7 @@
   section{padding:0 12px 24px;max-width:760px}
   table{border-collapse:collapse;width:100%} td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums} td:first-child,th:first-child{text-align:left} th{color:var(--dim);font-weight:400}
   #score{font-size:22px;margin:12px 0 4px} .dim{color:var(--dim)} [hidden]{display:none!important}
+  input[type=text]{min-height:42px;background:#111;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
   input[type=number]{width:84px;min-height:42px;background:#111;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
 </style></head><body>
 <header>
@@ -221,23 +222,36 @@ function match() {
 }
 function result() {
   const d = done[part], cm = x => x ? (x * 100).toFixed(1) : '–'; if (!d) { $('res').innerHTML = ''; return; }
-  $('res').innerHTML = `<div id="score">${d.score === null ? 'Matched, but there was not enough to score it' : `${GUIDE[part].name} match ${d.score.toFixed(1)}% <span class="dim">(was ${d.before === null ? '–' : d.before.toFixed(1) + '%'})</span>`}</div><p class="dim">Scored at ${P().check.length} places the matching never used. It measures width and depth, not skin or muscle detail.${part === 'torso' ? '' : ' Both sides get the same shape.'}${part === 'hand' ? ' Hands are measured across the knuckles, and all the fingers get the middle one\'s length.' : ''}</p>${d.notes.map(n => `<p>${n}</p>`).join('')}<table><tr><th>cm</th><th>Reference</th><th>Before</th><th>Matched</th></tr>${d.rows.map(x => `<tr><td>${x[0]}</td>${x.slice(1).map(v => `<td>${cm(v)}</td>`).join('')}</tr>`).join('')}</table><p><button class="chip" id="save">Save the whole body's numbers</button></p>`;
+  $('res').innerHTML = `<div id="score">${d.score === null ? 'Matched, but there was not enough to score it' : `${GUIDE[part].name} match ${d.score.toFixed(1)}% <span class="dim">(was ${d.before === null ? '–' : d.before.toFixed(1) + '%'})</span>`}</div><p class="dim">Scored at ${P().check.length} places the matching never used. It measures width and depth, not skin or muscle detail.${part === 'torso' ? '' : ' Both sides get the same shape.'}${part === 'hand' ? ' Hands are measured across the knuckles, and all the fingers get the middle one\'s length.' : ''}</p>${d.notes.map(n => `<p>${n}</p>`).join('')}<table><tr><th>cm</th><th>Reference</th><th>Before</th><th>Matched</th></tr>${d.rows.map(x => `<tr><td>${x[0]}</td>${x.slice(1).map(v => `<td>${cm(v)}</td>`).join('')}</tr>`).join('')}</table><p><button class="chip" id="save">Save the whole body's numbers</button></p><p class="row"><label>Name <input type="text" id="charName" maxlength="40" autocomplete="off" placeholder="New character"></label><button class="chip go" id="keep">Save as a character</button></p>`;
+  $('keep').onclick = keep;
   $('save').onclick = () => {
     const a = document.createElement('a'), scores = Object.fromEntries(Object.entries(done).map(([k, x]) => [k, { score: x.score === null ? null : +x.score.toFixed(2), realSize: x.sized }]));
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ body: $('body').value, matched: scores, stations: each(k => M.PARTS[k].fit), controls }, null, 2)], { type: 'application/json' })); a.download = 'body-match.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 }
 
+// The matched body as a character of its own, kept on this device with the ones from the New character page.
+async function keep() {
+  if (busy) return; const id = $('body').value, name = $('charName').value.trim() || `${BODIES.find(b => b[0] === id)[1]} matched`; busy = true; refresh(); say('Saving it as a character…'); let end;
+  try {
+    const [C, mine, r] = await Promise.all([import('./character.mjs'), import('./my-characters.mjs'), fetch(`../assets/bodies/${id}/mobile.glb`)]); if (!r.ok) throw new Error(`file not found (${r.status})`);
+    const glb = M.readGlb(await r.arrayBuffer()), out = C.writeGlb(glb, C.fromMatch(glb, body, controls), { name, source: 'match' });
+    const c = await mine.saveMine({ ...C.about(out), glb: out }); saved = null; listOwn(); findMine(); end = `${c.name} is saved. Open it from the New character or Bodies page.`;
+  } catch (e) { end = `Could not save it: ${e.message}`; }
+  busy = false; refresh(); say(end);
+}
+
 // A lab body as the scan: its joints are known, so there is nothing to tap.
 function useBody(b) { setScan({ pos: b.pos, tri: b.tri }); for (const k of Object.keys(GUIDE)) { scan.joints[k] = [...M.jointsOf(b, k), ...(k === 'torso' ? [b.at.arm[0][0]] : [])]; scan.front[k] = M.facing(b, k) || [0, 0, 1]; } paintScan(); }
 
 // "From the lab": our own bodies, and whatever the Wish page has finished building.
-let wishes = null, wishNote = '';
+let wishes = null, wishNote = '', saved = null;
 function listOwn() {
   const group = (label, items) => { const g = document.createElement('optgroup'); g.label = label; g.append(...items); return g; }, none = new Option(wishNote || 'Looking…'); none.disabled = true;
-  $('own').replaceChildren(new Option('Pick one…', ''), group('Lab bodies', BODIES.map(([i, n]) => new Option(n, `body:${i}`))),
+  $('own').replaceChildren(new Option('Pick one…', ''), group('Lab bodies', BODIES.map(([i, n]) => new Option(n, `body:${i}`))), ...(saved?.length ? [group('Your characters', saved.map(c => new Option(c.name, `mine:${c.id}`)))] : []),
     group('Made on the Wish page', wishes?.length ? wishes.map((w, i) => new Option(String(w.prompt || 'Untitled').slice(0, 40), `wish:${i}`)) : [none]));
 }
+async function findMine() { if (saved) return; try { saved = await (await import('./my-characters.mjs')).listMine(); } catch { saved = []; } listOwn(); }
 async function findWishes() {
   if (wishes) return; wishes = [];
   try { wishes = await (await import('./wish-meshy.mjs')).finishedWishes(); wishNote = 'Nothing finished there yet'; } catch { wishes = null; wishNote = 'Could not reach the Wish page list'; }
@@ -247,6 +261,7 @@ async function pickOwn(v) {
   if (!v || busy) return; const [kind, id] = [v.slice(0, 4), v.slice(5)]; busy = true; refresh(); say('Loading that model…'); let bad = '';
   try {
     if (kind === 'body') useBody(await fetchBody(id));
+    else if (kind === 'mine') useBody(M.bodyOf(M.readGlb(saved.find(c => c.id === id).glb), id));
     else { const r = await fetch(wishes[+id].glb_url); if (!r.ok) throw new Error(`file not found (${r.status})`); setScan(M.readGlb(await r.arrayBuffer())); }
   } catch (e) { bad = `Could not load that model: ${e.message}`; }
   busy = false; refresh(); if (bad) say(bad);
@@ -273,7 +288,7 @@ async function example() {
 const file = (id, act) => $(id).addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { await act(f); refresh(); } catch (x) { refresh(); say(`Could not open ${f.name}: ${x.message || 'unknown file type'}`); } });
 file('photo', async f => { const v = view; let b; try { b = await createImageBitmap(f); } catch { throw new Error('this browser cannot read that picture. Try a JPG or PNG.'); } setShot(v, b); b.close(); });
 file('scan', async f => { $('own').value = ''; if (f.size > 150e6) throw new Error('it is over 150 MB. Export a smaller version.'); setScan(/\.obj$/i.test(f.name) ? M.readObj(await f.text()) : M.readGlb(await f.arrayBuffer())); });
-$('mPhotos').onclick = () => { mode = 'photos'; refresh(); }; $('mScan').onclick = () => { mode = 'scan'; refresh(); findWishes(); };
+$('mPhotos').onclick = () => { mode = 'photos'; refresh(); }; $('mScan').onclick = () => { mode = 'scan'; refresh(); findMine(); findWishes(); };
 listOwn(); $('own').onchange = e => pickOwn(e.target.value);
 $('vFront').onclick = () => { view = 'front'; refresh(); }; $('vSide').onclick = () => { view = 'side'; refresh(); };
 $('undo').onclick = () => { if (mode === 'photos') { const s = shot(view); s.joints.pop(); s.edges = null; } else if (scan) { sj().pop(); paintScan(); } refresh(); };
