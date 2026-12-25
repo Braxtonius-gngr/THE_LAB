@@ -4,7 +4,7 @@ Written for the next Claude session (Claude Code). Read [`CLAUDE.md`](CLAUDE.md)
 
 ## What exists and works
 
-**Two apartments, one page.** [`world/apartment.html?place=marco`](world/apartment.html?place=marco) (default) or `?place=dante`. Each place is data in [`world/places.mjs`](world/places.mjs): room size, props (floor-centre + yaw), standing spots, seats (where hips go to sit/lie), lights, host, guest hours. A third place is a new entry there, not a new page.
+**Two apartments, one page.** [`world/apartment.html?place=marco`](world/apartment.html?place=marco) (default) or `?place=dante`. Each place is data in [`world/places.mjs`](world/places.mjs): room size, props (floor-centre + yaw), standing spots, seats (where hips go to sit/lie), lights, host, guest hours. A new place is a new entry there, not a new page. The third is the bar on the River Walk, `?place=bar` (2026-12-24): Marco hosts, Dante steps out of the kitchen; its tile, stone, window frames and kitchen pass are built in [`world/bar-room.mjs`](world/bar-room.mjs), its furniture was made with prop-lab. Check every place with `node --test tools/props/places.test.mjs`.
 
 **Two residents.** Marco (bartender, downtown studio, `adult-base-01` body) and Dante (line cook at the same bar, West Side one-bedroom, `dante` body). Each has: body + anatomy ([`world/attach-anatomy.mjs`](world/attach-anatomy.mjs), seeded per character), a wardrobe chosen by the hour ([`garments.json`](world/garments.json) outfits), reflexes ([`world/reflexes.mjs`](world/reflexes.mjs)), a mind ([`world/mind.mjs`](world/mind.mjs) ├óŌĆĀŌĆÖ Supabase [`mind`](supabase/functions/mind) function), memories, and a relationship with the player and with each other.
 

@@ -2,6 +2,7 @@
 // the standing spots a mind can send someone to, where hips go to sit or lie, the lights, the
 // host and who else turns up when. world/apartment.html?place=<key> builds it.
 import * as THREE from '../assets/vendor/three/three.module.js';
+import { dressBar } from './bar-room.mjs';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 export const PLACES = {
@@ -136,5 +137,64 @@ export const PLACES = {
       bed: { pos: V(0.2, 0.5, 1.05), yaw: Math.PI, side: V(-0.65, 0, 1.0) }, counter: { pos: V(1.55, 0, -0.6), yaw: -Math.PI / 2 } },
     speaker: 'd-speakerdock', bass: null,
     playerStart: { pos: V(-0.9, 0, -1.5), yaw: Math.PI },
+  },
+
+  // ---- The bar on the river: 9 x 7 m. The street door is on the +x wall, the river windows on +z. Marco works
+  // between the back bar (-z wall) and the counter; the kitchen door and its pass are to the right of the bottles. ----
+  bar: {
+    name: 'The bar on the river', location: 'the-bar', W: 9, D: 7, H: 3.2, public: true,
+    floor: 0x9a5a3c, wall: 0xcdb793, dress: dressBar, reflect: 0.45,
+    window: [-3.1, -1.1, 0.9].map(x => ({ x, w: 1.25, h: 1.4, y: 1.75 })), view: { night: '../assets/views/river-night.jpg', day: '../assets/views/river-day.jpg' },
+    host: 'marco', spawnHost: { at: 'well', yaw: 0 },
+    guest: { key: 'dante', hours: [15, 24], param: 'dante', place: "at the bar on the River Walk where you both work - you run the line in the kitchen and stepped out front for a minute", first: 'pass', from: 'kitchen' },
+    wear: { marco: ['Behind the bar', 'Tee + jeans'], dante: ['In the kitchen', 'Off duty'] },
+    props: (W, D, H) => [
+      // behind the bar
+      { id: 'b-backbar',     x: -2.7, z: -D / 2 + 0.49, ry: 0 },
+      { id: 'b-backbar',     x: -0.29, z: -D / 2 + 0.49, ry: 0 },
+      { id: 'b-icemachine',  x: 1.42, z: -D / 2 + 0.46, ry: 0 },
+      { id: 'b-busbin',      x: 1.42, y: 1.0, z: -D / 2 + 0.46, ry: 0, shadow: false },   // on the ice machine
+      { id: 'b-station',     x: -1.5, z: -1.38, ry: Math.PI },
+      { id: 'b-barcounter',  x: -2.7, z: -0.6, ry: 0 },
+      { id: 'b-barcounter',  x: -0.29, z: -0.6, ry: 0 },
+      { id: 'b-taps',        x: -0.3, y: 1.07, z: -0.65, ry: 0 },
+      { id: 'b-kitchendoor', x: 2.45, z: -D / 2 + 0.15, ry: 0 },
+      // on the counters
+      { id: 'shaker',        x: -1.95, y: 1.07, z: -0.85, ry: 0.4, shadow: false },
+      { id: 'b-garnish',     x: -0.95, y: 1.07, z: -0.88, ry: 0, shadow: false },
+      { id: 'pintglass',     x: 0.05,  y: 1.07, z: -0.72, ry: 0, shadow: false },
+      { id: 'pintglass',     x: 0.14,  y: 1.07, z: -0.8, ry: 1, shadow: false },
+      { id: 'pintglass',     x: 0.17,  y: 1.07, z: -0.67, ry: 2, shadow: false },
+      { id: 'liquorbottle',  x: -1.75, y: 1.07, z: -0.9, ry: 0.8, shadow: false },
+      { id: 'beerbottle',    x: -3.3,  y: 1.07, z: -0.42, ry: 0, shadow: false },
+      { id: 'b-register',    x: -1.05, y: 1.06, z: -D / 2 + 0.76, ry: 0, shadow: false },
+      { id: 'd-speakerdock', x: -3.5,  y: 1.06, z: -D / 2 + 0.72, ry: 0.2, shadow: false },
+      // six stools along the guests' side
+      ...[-3.5, -2.76, -2.02, -1.28, -0.54, 0.2].map(x => ({ id: 'b-barstool', x, z: 0.28, ry: Math.PI })),
+      // the booth under the river windows, two benches facing each other
+      { id: 'b-booth',       x: -W / 2 + 0.4, z: 2.7, ry: Math.PI / 2 },
+      { id: 'b-twotop',      x: -3.25, z: 2.7, ry: 0 },
+      { id: 'b-booth',       x: -2.4, z: 2.7, ry: -Math.PI / 2 },
+      // two-tops
+      ...[[-0.35, 2.35], [1.95, 2.2], [3.1, -0.5]].flatMap(([x, z]) => [{ id: 'b-twotop', x, z, ry: 0 }, { id: 'b-bistrochair', x: x - 0.68, z, ry: Math.PI / 2 }, { id: 'b-bistrochair', x: x + 0.68, z, ry: -Math.PI / 2 }]),
+      { id: 'beerbottle',    x: 1.85, y: 0.76, z: 2.05, ry: 0, shadow: false },
+      { id: 'glass',         x: -3.3, y: 0.76, z: 2.6, ry: 0, shadow: false },
+      // the street door, a plant in the corner (the windows' frames are built in bar-room.mjs: the lab's window has solid glass)
+      { id: 'door',          x: W / 2 - 0.095, z: 2.5, ry: -Math.PI / 2 },
+      { id: 'plant',         x: 3.95, z: 1.35, ry: 0.6 },
+      { id: 'b-ceilingfan',  x: 0.9, y: H - 0.4, z: 1.6, ry: 0.3, shadow: false },   // between two beams, over the tables
+    ],
+    lights: (scene, W, D, H) => {
+      scene.add(new THREE.HemisphereLight(0xf0dcc0, 0x3a261a, 0.5));
+      const warm = (x, y, z, power, reach, shadow) => { const l = new THREE.PointLight(0xffc58a, power, reach, 1.7); l.position.set(x, y, z); if (shadow) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -0.002; } scene.add(l); };
+      warm(-1.5, 2.35, -0.3, 13, 8, true); warm(-3.3, 2.1, -0.55, 6, 5); warm(0.4, 2.1, -0.55, 6, 5);   // over the bar
+      warm(-1.5, 2.7, -2.0, 7, 5);                                                                       // on the bottles
+      warm(-2.9, 2.2, 2.4, 6, 5); warm(1.3, 2.5, 2.0, 9, 6);                                             // booth and tables
+      warm(3.6, 2.0, -2.6, 4, 4);                                                                        // the kitchen's light through the pass
+    },
+    spots: { well: V(-1.5, 0, -2.1), taps: V(-0.3, 0, -1.75), pass: V(3.55, 0, -2.6), kitchen: V(2.45, 0, -2.75), end: V(1.5, 0, 0.1), stools: V(-1.3, 0, 1.0), booth: V(-1.7, 0, 1.6), tables: V(0.8, 0, 1.3), window: V(0.85, 0, 3.1), door: V(3.8, 0, 2.5) },
+    seats: { counter: { pos: V(1.35, 0, -0.6), yaw: Math.PI / 2, group: 'counter', kind: 'lean' } },
+    speaker: 'd-speakerdock', bass: null,
+    playerStart: { pos: V(3.6, 0, 2.5), yaw: 0.95 },
   },
 };

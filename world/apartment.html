@@ -113,7 +113,7 @@ document.body.prepend(r.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0e0d0b);
 const ejacFx = new EjaculateFX({ scene, THREE });
 
-// ---------- the place (world/places.mjs): ?place=marco (default) or ?place=dante ----------
+// ---------- the place (world/places.mjs): ?place=marco (default), ?place=dante or ?place=bar ----------
 const Q = new URLSearchParams(location.search), HR = new Date().getHours();
 const PLACE = PLACES[Q.get('place')] || PLACES.marco;
 const { W, D, H } = PLACE;
@@ -123,10 +123,18 @@ const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), mat(PLACE.floor, 0.7
 const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), mat(0xe9e4da)); ceil.rotation.x = Math.PI / 2; ceil.position.y = H; scene.add(ceil);
 const wallM = mat(PLACE.wall);
 const wall = (w, h, x, y, z, ry) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallM); m.position.set(x, y, z); m.rotation.y = ry; m.receiveShadow = true; scene.add(m); return m; };
-wall(W, H, 0, H / 2, -D / 2, 0); wall(W, H, 0, H / 2, D / 2, Math.PI); wall(D, H, -W / 2, H / 2, 0, Math.PI / 2); wall(D, H, W / 2, H / 2, 0, -Math.PI / 2);
+const walls = { back: wall(W, H, 0, H / 2, -D / 2, 0), front: wall(W, H, 0, H / 2, D / 2, Math.PI), left: wall(D, H, -W / 2, H / 2, 0, Math.PI / 2), right: wall(D, H, W / 2, H / 2, 0, -Math.PI / 2) };
+PLACE.dress?.({ scene, floor, ceil, walls, windows: [].concat(PLACE.window), W, D, H });   // a place with surfaces of its own (world/bar-room.mjs)
 // sky behind the window glass (the frame itself is a prop); night or day by the hour
-const night = HR < 7 || HR >= 19, WIN = PLACE.window;
-const win = new THREE.Mesh(new THREE.PlaneGeometry(WIN.w, WIN.h), new THREE.MeshStandardMaterial({ color: night ? 0x1c2740 : 0x9fc3e6, emissive: night ? 0x3e5f8e : 0xbfdcf5, emissiveIntensity: night ? 0.7 : 0.9, roughness: 1 })); win.position.set(WIN.x, WIN.y, D / 2 - 0.005); win.rotation.y = Math.PI; scene.add(win);
+const night = HR < 7 || HR >= 19, WINS = [].concat(PLACE.window);
+// a place can bring a picture of what's outside (PLACE.view), shared across its windows so they look out on one scene
+const VIEW = PLACE.view && new THREE.TextureLoader().load(PLACE.view[night ? 'night' : 'day']); if (VIEW) VIEW.colorSpace = THREE.SRGBColorSpace;
+const wx = WINS.flatMap(w => [w.x - w.w / 2, w.x + w.w / 2]), wx1 = Math.max(...wx), wspan = wx1 - Math.min(...wx);
+for (const w of WINS) {
+  const m = new THREE.MeshStandardMaterial({ color: night ? 0x1c2740 : 0x9fc3e6, emissive: night ? 0x3e5f8e : 0xbfdcf5, emissiveIntensity: night ? 0.7 : 0.9, roughness: 1 }), geo = new THREE.PlaneGeometry(w.w, w.h);
+  if (VIEW) { const tall = wspan / 2.4, uv = geo.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, (wx1 - w.x - w.w / 2 + uv.getX(k) * w.w) / wspan, 0.12 + uv.getY(k) * Math.min(0.88, w.h / tall)); m.color.set(0x000000); m.emissive.set(0xffffff); m.emissiveMap = VIEW; m.emissiveIntensity = night ? 0.85 : 1; }
+  const win = new THREE.Mesh(geo, m); win.position.set(w.x, w.y, D / 2 - 0.005); win.rotation.y = Math.PI; scene.add(win);
+}
 
 const PROPS = PLACE.props(W, D, H);
 PLACE.lights(scene, W, D, H);
@@ -251,6 +259,8 @@ const tier = isPhone ? 'mobile' : 'desktop';
 const bodyFile = spec => (Q.has('faces') && spec.faceGlb?.[tier]) || spec[tier];
 const [g, pack, pack2, props, gd] = await Promise.all([hostHere ? loader.loadAsync('../assets/bodies/' + bodyFile(hspec)) : null, loader.loadAsync('../assets/anims/meshy-pack-01.glb'), loader.loadAsync('../assets/anims/meshy-pack-02.glb'), loadProps(loader, PROPS, { tier }), guestHere ? loader.loadAsync('../assets/bodies/' + bodyFile(gspec)) : null]);
 for (const o of props) scene.add(o);
+// metal needs something to reflect: a small blurred picture of the empty room, taken once from its middle
+if (PLACE.reflect) { const pm = new THREE.PMREMGenerator(r); for (const o of props) o.visible = false; scene.environment = pm.fromScene(scene, 0.03, 0.05, 30, { position: new THREE.Vector3(0, 1.4, 0) }).texture; for (const o of props) o.visible = true; scene.environmentIntensity = PLACE.reflect; pm.dispose(); }
 // things that glow (the floor lamp, a candle)
 for (const P of PROPS) if (P.glow) props.filter(o => o.name === P.id).forEach(o => o.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.material.emissive.set(P.glow); m.material.emissiveIntensity = 0.35; } }));
 // held poses: the repo's tuned set, then any you've saved on this device from lab/pose.html
@@ -350,7 +360,7 @@ async function arrive(key, { model = null, atDoor = false } = {}) {
   if (RES.some(R => R.key === key)) return RES.find(R => R.key === key);
   const isHost = key === hostKey, spec = isHost ? hspec : gspec;
   const m = model || (await loader.loadAsync('../assets/bodies/' + bodyFile(spec))).scene;
-  const R = await resident({ key, name: NAME[key], model: m, bodySpec: spec, seed: key, outfitFor: isHost ? HOME[key] : GUEST[key], place: isHost ? null : G.place, isHost });
+  const R = await resident({ key, name: NAME[key], model: m, bodySpec: spec, seed: key, outfitFor: PLACE.wear?.[key] ? O => pick(O, ...PLACE.wear[key]) : isHost ? HOME[key] : GUEST[key], place: isHost ? null : G.place, isHost });
   // where his life left him: asleep in bed, out on the couch, at the stove - he's there when you walk in,
   // not standing at attention (?doing_marco=asleep%20in%20bed to try it without the live world)
   const doing = (Q.get('doing_' + key) || WORLD.people.find(p => KEYS[p.name] === key)?.doing || '').toLowerCase();
@@ -359,7 +369,7 @@ async function arrive(key, { model = null, atDoor = false } = {}) {
   const placed = (asleep && !onSofa && isHost && seatAt('bed', 'lie')) || ((onSofa || (asleep && !isHost)) && seatAt('sofa', 'sit'));
   if (placed) { R.model.userData.foundDoing = doing; }
   else if (isHost && !atDoor) { R.model.position.copy(SPOTS[inKitchen && SPOTS.kitchen ? 'kitchen' : PLACE.spawnHost.at]); R.model.rotation.y = PLACE.spawnHost.yaw; }
-  else { R.model.position.copy(SPOTS.door); R.model.rotation.y = 0; R.reflex.do({ type: 'walk_to', target: isHost ? PLACE.spawnHost.at : G.first }); }
+  else { R.model.position.copy(SPOTS[!isHost && G.from] || SPOTS.door); R.model.rotation.y = 0; R.reflex.do({ type: 'walk_to', target: isHost ? PLACE.spawnHost.at : G.first }); }
   RES.push(R); return R;
 }
 // someone goes: walks out the door and is gone; the others see it
@@ -408,7 +418,7 @@ const M = RES[0] || null;
 // street through the window (the men still show; you're the one who walked in on him)
 const hostAsleep = RES.find(R => R.key === hostKey)?.model.userData.foundDoing && /asleep|sleeping|out cold|crashed|dozed|dozing|napping|passed out/.test(RES.find(R => R.key === hostKey).model.userData.foundDoing);
 if (hostAsleep) { scene.traverse(o => { if (o.isLight) o.intensity *= (o.isHemisphereLight || o.isAmbientLight) ? 0.3 : 0.08; }); scene.add(new THREE.HemisphereLight(0x5a6a9a, 0x0c0c12, 0.35)); say('sys', `${NAME[hostKey]} is asleep. The lights are off.`); }
-if (!hostHere) { const w = whereOf(hostKey); say('sys', `${NAME[hostKey]} isn't home${w ? ` - he's ${WHERE_WORD[w] || w}` : ''}${RES.length ? '' : '. The place is empty.'}`); }
+if (!hostHere) { const w = whereOf(hostKey); say('sys', `${NAME[hostKey]} isn't ${PLACE.public ? 'in' : 'home'}${w ? ` - he's ${WHERE_WORD[w] || w}` : ''}${RES.length ? '' : '. The place is empty.'}`); }
 const marco = M?.model, reflex = M?.reflex, mind = M?.mind, anat = M?.anat;
 window.__ready = true; window.__lab = { RES, SPOTS, WORLD };   // (for the headless checks in tools/)
 let bubbleUntil = 0, bubbleOf = M;
