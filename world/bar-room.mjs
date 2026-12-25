@@ -51,8 +51,12 @@ export function dressBar({ scene, floor, ceil, walls, windows = [], W, D, H }) {
   box(W, 0.12, 0.03, 0, 0.06, D / 2 - 0.015, dark); box(0.03, 0.12, D, -W / 2 + 0.015, 0.06, 0, dark); box(0.03, 0.12, D, W / 2 - 0.015, 0.06, 0, dark);
   // the river windows: dark wood round each pane, one post, one rail and a sill (the glass is the page's, just behind)
   const wood = std(0x3a261a, 0.6); for (const { x, y, w: a, h: b } of windows) { const f = D / 2 - 0.05, t = 0.07; for (const s of [-1, 1]) { box(t, b + t * 2, 0.1, x + s * (a + t) / 2, y, f, wood); box(a, t, 0.1, x, y + s * (b + t) / 2, f, wood); } box(0.04, b, 0.05, x, y, f, wood); box(a, 0.035, 0.05, x, y + b * 0.18, f, wood); box(a + 0.26, 0.045, 0.2, x, y - b / 2 - t - 0.02, D / 2 - 0.1, wood); }
-  // the bar is two counters end to end: their tops meet but the bodies below stop short, so close the gap between them
-  box(0.34, 0.97, 0.64, -1.495, 0.485, -0.655, std(0x4e3322, 0.6)); box(0.03, 0.02, 0.92, -1.495, 1.052, -0.6, std(0x3a1c10, 0.45));
+  // the bar is two counters end to end: their tops meet but the bodies below stop short, so close the gap between them with three
+  // planks in line with the counters' own and in their colours (measured from the prop), a kick board, and the foot rail carried across
+  const grain = tex(sheet(128, 1024, (g, w, h) => { const roll = dice(53); g.fillStyle = '#ececec'; g.fillRect(0, 0, w, h); for (let i = 0; i < 90; i++) { const x = roll() * w, k = 90 + roll() * 165 | 0; g.strokeStyle = `rgba(${k},${k},${k},${0.08 + roll() * 0.16})`; g.lineWidth = 1 + roll() * 5; g.beginPath(); g.moveTo(x, -10); g.bezierCurveTo(x + roll() * 14 - 7, h * 0.3, x + roll() * 14 - 7, h * 0.7, x + roll() * 10 - 5, h + 10); g.stroke(); } }), 1, 1);
+  const mid = -1.495, planks = -0.378; box(0.33, 0.96, 0.58, mid, 0.48, planks - 0.305, std(0x24170f, 0.7)); [0x93693f, 0x654a35, 0x80593a].forEach((c, i) => box(0.105, 0.97, 0.61, mid + (i - 1) * 0.108, 0.485, planks - 0.305, std(c, 0.42, 0.28, { map: grain }))); box(0.33, 0.09, 0.02, mid, 0.045, planks, std(0x624834, 0.42, 0.28));
+  const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.33, 24), std(0xc4a066, 0.22, 0.95)); rail.rotation.z = Math.PI / 2; rail.position.set(mid, 0.125, -0.305); rail.castShadow = true; scene.add(rail);
+  box(0.03, 0.02, 0.92, mid, 1.052, -0.6, std(0x3a1c10, 0.45));   // under the seam of the two tops
   // three amber glass lamps over the bar, where the place's lights are: cord, brass cap, a blown shade and a lit bulb (plain
   // colours on purpose: the lights sit right beside them and would bleach anything they shine on)
   const brass = new THREE.MeshBasicMaterial({ color: 0x8f4f1c }), cord = std(0x15120f, 0.8), amber = new THREE.MeshBasicMaterial({ color: 0xb4560c, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }), lit = std(0xffe2b0, 1, 0, { emissive: 0xffc77a, emissiveIntensity: 3 });
