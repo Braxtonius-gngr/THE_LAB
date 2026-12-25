@@ -75,11 +75,13 @@ python3 -m http.server 8765     # repo root
 ```
 
 ## Reference matching (2026-12-25)
-- [`lab/match.html`](lab/match.html) copies the shape of a real torso, legs and arms onto a lab body, one part at a time, from a front and side photo or a GLB/OBJ scan. The maths is in [`lab/match.mjs`](lab/match.mjs) (no DOM, no Three.js); tests: `node tools/match/test.mjs` (about 35 s; add a group name such as `photos-leg` to run one).
+- [`lab/match.html`](lab/match.html) copies the shape of a real torso, legs, arms and hands onto a lab body, one part at a time, from a front and side photo or a GLB/OBJ scan. The maths is in [`lab/match.mjs`](lab/match.mjs) (no DOM, no Three.js); tests: `node tools/match/test.mjs` (about 45 s; add a group name such as `photos-leg` to run one).
 - Each part has fixed places where width and depth are read (`PARTS`), and other places, never shown to the fit, where it is scored. No randomness: same input, same body.
 - One arm or leg is measured and both sides get its shape. Thighs are partly held by the other leg's bone, so `fit` takes turns between the two until neither moves.
-- The hips are read for width only, never depth. Hands, feet, neck and head keep the lab body's own shape. The chest above the armpits is not measured, only the shoulder width.
+- Hands: palm length, middle finger length, and width and depth across the knuckles. Fingers can't be done one by one, because on Dante, Adrian, Tommy and Marco some are joined together in the mesh. Where the fingers begin is a number per body (`FINGERS`), read off by eye; a new body needs one.
+- In 3D scan mode, "From the lab" offers our own bodies (nothing to tap) and finished models from the Wish page (`finishedWishes` in `lab/wish-meshy.mjs`). The wish list was empty when this was built, so it was tested with a stand-in.
+- The hips are read for width only, never depth. Feet, neck and head keep the lab body's own shape. The chest above the armpits is not measured, only the shoulder width.
 - Tested only on made references (lab bodies and drawn photos), not yet on a real photo or phone scan.
 - It shows and saves numbers (`body-match.json`); nothing loads them into the world yet, and the bones would have to move with the new lengths when that is added.
 - Tariq is left out: his rig's elbow bone sits by the wrist.
-- Next: a real reference, then hands, face.
+- Next: a real reference, then face.

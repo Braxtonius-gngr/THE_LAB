@@ -32,13 +32,13 @@
   <label class="dim">Lab body <select class="chip" id="body"></select></label>
 </header>
 <div id="step" role="status" aria-live="polite">Loading the lab body…</div>
-<div class="row" style="padding:10px 12px 0" id="parts"><button class="chip on" data-part="torso">Torso</button><button class="chip" data-part="leg">Legs</button><button class="chip" data-part="arm">Arms</button><button class="chip" id="reset" disabled>Start over</button></div>
+<div class="row" style="padding:10px 12px 0" id="parts"><button class="chip on" data-part="torso">Torso</button><button class="chip" data-part="leg">Legs</button><button class="chip" data-part="arm">Arms</button><button class="chip" data-part="hand">Hands</button><button class="chip" id="reset" disabled>Start over</button></div>
 <div class="row" style="padding:10px 12px 0">
   <span class="row" id="photoBar"><button class="chip on" id="vFront">Front</button><button class="chip" id="vSide">Side</button>
     <label class="chip">Choose photo<input type="file" id="photo" accept="image/*"></label></span>
-  <span class="row" id="scanBar" hidden><label class="chip">Choose scan<input type="file" id="scan" accept=".glb,.obj"></label><button class="chip" id="tip">Tip it over</button></span>
+  <span class="row" id="scanBar" hidden><label class="chip">Choose scan<input type="file" id="scan" accept=".glb,.obj"></label><label class="dim">or from the lab <select class="chip" id="own"></select></label><button class="chip" id="tip">Tip it over</button></span>
   <button class="chip" id="undo">Undo tap</button><button class="chip" id="example">Try an example</button>
-  <label><span id="lenName">Neck to hips</span> <input type="number" id="len" min="20" max="120" step="0.5"> cm</label>
+  <label><span id="lenName">Neck to hips</span> <input type="number" id="len" min="10" max="120" step="0.5"> cm</label>
   <button class="chip go" id="go" disabled>Match</button>
 </div>
 <main>
@@ -59,6 +59,8 @@ const GUIDE = {
     front: 'Front photo: shorts, feet a little apart so the legs do not touch, plain wall behind.', side: 'Side photo: side-on, standing straight, with the leg you tap nearest the camera and covering the other one.', scan: 'legs must not touch' },
   arm: { name: 'Arms', taps: ['middle of one shoulder joint', 'middle of that elbow', 'middle of that wrist'], len: 'Shoulder to wrist', eg: 'e.g. 52', range: [.3, .9],
     front: 'Front photo: bare arm held a little away from the body, straight, plain wall behind.', side: 'Side photo: turn side-on and let the same arm hang straight down, plain wall behind.', scan: 'arm must not touch the body' },
+  hand: { name: 'Hands', taps: ['middle of one wrist', 'base of that middle finger, where it meets the palm', 'tip of that middle finger'], len: 'Wrist to fingertip', eg: 'e.g. 19', range: [.12, .26], turn: "Turn it until the palm or back of the hand faces you, zoom in, then tap",
+    front: 'Front photo: close up, hand flat and straight, back of the hand to the camera, thumb held out to the side, plain wall behind.', side: 'Side photo: same hand flat and edge-on, little finger nearest the camera, plain wall behind.', scan: 'fingers should be straight and the hand clear of the body' },
 };
 // Tariq is left out: his rig's elbow bone sits by the wrist, so his arm can't be read in two halves.
 const BODIES = [['adult-base-01', 'Marco'], ['dante', 'Dante'], ['adult-base-02', 'Adrian'], ['cole', 'Cole'], ['tommy', 'Tommy'], ['rodin', 'Rodin']];
@@ -111,7 +113,15 @@ let out, ref3;
 try { out = stage($('out')); ref3 = stage($('ref3')); } catch { say('This page needs 3D graphics (WebGL), which this browser has turned off.'); throw new Error('no webgl'); }
 
 function show(frame) {
-  wipe(out.g); const matched = Object.keys(done).length ? M.reshape(body, controls) : null, old = clay(body, '#9a968e', matched ? .3 : 1); out.g.add(old); if (matched) out.g.add(clay(matched, '#d8a24a')); if (frame) out.frame(old); out.draw();
+  wipe(out.g); const matched = Object.keys(done).length ? M.reshape(body, controls) : null, hand = part === 'hand';
+  // hands: just the one hand, before and after lined up at the wrist; any other part: the whole body
+  const pick = b => hand ? M.only(b, 'hand', 0, .02) : b, old = clay(pick(body), '#9a968e', matched ? .3 : 1); out.g.add(old);
+  if (matched) { out.g.add(clay(pick(matched), '#d8a24a')); if (hand) old.position.set(...M.jointsOf(matched, 'hand')[0].map((x, c) => x - M.jointsOf(body, 'hand')[0][c])); }
+  if (frame) {
+    out.frame(out.g); out.yaw = 0;
+    if (hand) { const n = M.facing(body, 'hand'), k = n[0] < 0 ? -1 : 1; out.yaw = Math.atan2(n[0] * k, n[2] * k); }   // palm or back towards you
+  }
+  out.draw();
 }
 
 // ---------- photos ----------
@@ -177,7 +187,7 @@ function refresh() {
   const n = ph ? s.joints.length : scan && sj().length, all = need(view), has = ph ? s.img : scan;
   const lost = ph && n === all ? s.edges.slice(0, NF()).filter(e => !e).length : 0;
   say(!has ? (ph ? `Choose the ${view} photo, or try the example.` : 'Choose a scan, or try the example.')
-    : n < all ? `${!ph && !n ? 'Turn it to face you, zoom in, then tap' : 'Tap'} the ${G.taps[n]} (${n + 1} of ${all}).`
+    : n < all ? `${!ph && !n ? G.turn || 'Turn it to face you, zoom in, then tap' : 'Tap'} the ${G.taps[n]} (${n + 1} of ${all}).`
     : lost ? `${lost} edge${lost > 1 ? 's' : ''} not found: is the wall a similar colour to the skin? Drag the blue dots to try again.`
     : ph && !ready() ? `Drag any pink dot that is off the body's edge, then do the ${view === 'front' ? 'side' : 'front'} photo.`
     : ph ? "Check the pink dots sit on the body's edges, then press Match." : 'Ready. Press Match.');
@@ -186,12 +196,12 @@ async function load() {
   const mine = ++wait; body = null; controls = M.neutral(); done = {}; result(); refresh(); say('Loading the lab body…');
   try { const b = await fetchBody($('body').value); if (mine !== wait) return; body = b; show(true); refresh(); } catch (e) { if (mine === wait) say(`Could not load this body: ${e.message}`); }
 }
-async function fetchBody(id) { const r = await fetch(`../assets/bodies/${id}/mobile.glb`); if (!r.ok) throw new Error(`file not found (${r.status})`); return M.bodyOf(M.readGlb(await r.arrayBuffer())); }
+async function fetchBody(id) { const r = await fetch(`../assets/bodies/${id}/mobile.glb`); if (!r.ok) throw new Error(`file not found (${r.status})`); return M.bodyOf(M.readGlb(await r.arrayBuffer()), id); }
 const lengthOf = j => M.frames(j.slice(0, P().segments.length + 1)).reduce((s, f) => s + f.length, 0);
 const sidesOf = () => part === 'torso' ? [0] : [0, 1];
 
 function match() {
-  const { fit, check } = P(), typed = parseFloat($('len').value) / 100, own = lengthOf(M.jointsOf(body, part)), [least, most] = GUIDE[part].range; let ref, sized = typed >= .2 && typed <= 1.2;
+  const { fit, check } = P(), typed = parseFloat($('len').value) / 100, own = lengthOf(M.jointsOf(body, part)), [least, most] = GUIDE[part].range; let ref, sized = typed >= .1 && typed <= 1.2;
   try {
     if (mode === 'photos') ref = M.readPhotos(part, shot('front'), shot('side'), sized ? typed : own, ALL());
     else { const l = lengthOf(sj()), k = sized ? typed / l : l > least && l < most ? 1 : own / l; if (k === 1) sized = true; ref = M.readSurface(scan.mesh, part, sj(), ALL(), { front: scan.front[part], scale: k }); }
@@ -205,17 +215,41 @@ function match() {
     fit.forEach((s, i) => { const n = big(M.name(part, s)); rows.push([`${n}, width`, goal.w[i], was.w[i], now.w[i]]); if (!s[2]) rows.push([`${n}, depth`, goal.d[i], was.d[i], now.d[i]]); });
     done[part] = { score: g1 === null ? null : Math.max(0, 100 - g1), before: g0 === null ? null : Math.max(0, 100 - g0), rows, sized,
       notes: [!sized && `No ${GUIDE[part].len.toLowerCase()} length given, so only the proportions are matched, not the real size.`, r.missing.length && `Could not read: ${r.missing.join(', ')}. Those stayed as they were.`, g1 > 8 && `That is a weak match. The usual cause is a ${mode === 'photos' ? "pink dot off the body's edge" : 'joint tapped in the wrong place'}.`, r.limited.length && `Hit the safety limit: ${r.limited.join(', ')}. Check the taps.`].filter(Boolean) };
-    show(); result(); refresh(); const left = Object.keys(GUIDE).filter(k => !done[k]).map(k => GUIDE[k].name.toLowerCase());
-    say(`${GUIDE[part].name} done.${left.length ? ` Still to do: ${left.join(' and ')}.` : ' That is the whole body.'}`);
+    show(part === 'hand'); result(); refresh(); const left = Object.keys(GUIDE).filter(k => !done[k]).map(k => GUIDE[k].name.toLowerCase());
+    say(`${GUIDE[part].name} done.${left.length ? ` Still to do: ${left.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : ' That is the whole body.'}`);
   } catch (e) { say(`Could not match this: ${e.message}`); }
 }
 function result() {
   const d = done[part], cm = x => x ? (x * 100).toFixed(1) : '–'; if (!d) { $('res').innerHTML = ''; return; }
-  $('res').innerHTML = `<div id="score">${d.score === null ? 'Matched, but there was not enough to score it' : `${GUIDE[part].name} match ${d.score.toFixed(1)}% <span class="dim">(was ${d.before === null ? '–' : d.before.toFixed(1) + '%'})</span>`}</div><p class="dim">Scored at ${P().check.length} places the matching never used. It measures width and depth, not skin or muscle detail.${part === 'torso' ? '' : ' Both sides get the same shape.'}</p>${d.notes.map(n => `<p>${n}</p>`).join('')}<table><tr><th>cm</th><th>Reference</th><th>Before</th><th>Matched</th></tr>${d.rows.map(x => `<tr><td>${x[0]}</td>${x.slice(1).map(v => `<td>${cm(v)}</td>`).join('')}</tr>`).join('')}</table><p><button class="chip" id="save">Save the whole body's numbers</button></p>`;
+  $('res').innerHTML = `<div id="score">${d.score === null ? 'Matched, but there was not enough to score it' : `${GUIDE[part].name} match ${d.score.toFixed(1)}% <span class="dim">(was ${d.before === null ? '–' : d.before.toFixed(1) + '%'})</span>`}</div><p class="dim">Scored at ${P().check.length} places the matching never used. It measures width and depth, not skin or muscle detail.${part === 'torso' ? '' : ' Both sides get the same shape.'}${part === 'hand' ? ' Hands are measured across the knuckles, and all the fingers get the middle one\'s length.' : ''}</p>${d.notes.map(n => `<p>${n}</p>`).join('')}<table><tr><th>cm</th><th>Reference</th><th>Before</th><th>Matched</th></tr>${d.rows.map(x => `<tr><td>${x[0]}</td>${x.slice(1).map(v => `<td>${cm(v)}</td>`).join('')}</tr>`).join('')}</table><p><button class="chip" id="save">Save the whole body's numbers</button></p>`;
   $('save').onclick = () => {
     const a = document.createElement('a'), scores = Object.fromEntries(Object.entries(done).map(([k, x]) => [k, { score: x.score === null ? null : +x.score.toFixed(2), realSize: x.sized }]));
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ body: $('body').value, matched: scores, stations: each(k => M.PARTS[k].fit), controls }, null, 2)], { type: 'application/json' })); a.download = 'body-match.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
+}
+
+// A lab body as the scan: its joints are known, so there is nothing to tap.
+function useBody(b) { setScan({ pos: b.pos, tri: b.tri }); for (const k of Object.keys(GUIDE)) { scan.joints[k] = [...M.jointsOf(b, k), ...(k === 'torso' ? [b.at.arm[0][0]] : [])]; scan.front[k] = M.facing(b, k) || [0, 0, 1]; } paintScan(); }
+
+// "From the lab": our own bodies, and whatever the Wish page has finished building.
+let wishes = null, wishNote = '';
+function listOwn() {
+  const group = (label, items) => { const g = document.createElement('optgroup'); g.label = label; g.append(...items); return g; }, none = new Option(wishNote || 'Looking…'); none.disabled = true;
+  $('own').replaceChildren(new Option('Pick one…', ''), group('Lab bodies', BODIES.map(([i, n]) => new Option(n, `body:${i}`))),
+    group('Made on the Wish page', wishes?.length ? wishes.map((w, i) => new Option(String(w.prompt || 'Untitled').slice(0, 40), `wish:${i}`)) : [none]));
+}
+async function findWishes() {
+  if (wishes) return; wishes = [];
+  try { wishes = await (await import('./wish-meshy.mjs')).finishedWishes(); wishNote = 'Nothing finished there yet'; } catch { wishes = null; wishNote = 'Could not reach the Wish page list'; }
+  listOwn();
+}
+async function pickOwn(v) {
+  if (!v || busy) return; const [kind, id] = [v.slice(0, 4), v.slice(5)]; busy = true; refresh(); say('Loading that model…'); let bad = '';
+  try {
+    if (kind === 'body') useBody(await fetchBody(id));
+    else { const r = await fetch(wishes[+id].glb_url); if (!r.ok) throw new Error(`file not found (${r.status})`); setScan(M.readGlb(await r.arrayBuffer())); }
+  } catch (e) { bad = `Could not load that model: ${e.message}`; }
+  busy = false; refresh(); if (bad) say(bad);
 }
 
 // The example copies another lab body, so the page can be tried with no photos at all.
@@ -223,7 +257,7 @@ async function example() {
   const id = $('body').value === 'dante' ? 'cole' : 'dante'; busy = true; refresh(); say('Making the example…');
   try {
     const b = await fetchBody(id);
-    if (mode === 'scan') { setScan({ pos: b.pos, tri: b.tri }); for (const k of Object.keys(GUIDE)) { scan.joints[k] = [...M.jointsOf(b, k), ...(k === 'torso' ? [b.at.arm[0][0]] : [])]; scan.front[k] = [0, 0, 1]; } paintScan(); }
+    if (mode === 'scan') useBody(b);
     else for (const v of ['front', 'side']) {
       const { pts, tri, joints } = M.drawing(b, part, v), lo = c => pts.reduce((m, p) => Math.min(m, p[c]), 1e9), hi = c => pts.reduce((m, p) => Math.max(m, p[c]), -1e9), x0 = lo(0), y0 = lo(1), k = 1400 / (hi(1) - y0), at = p => [(p[0] - x0) * k + 250, (p[1] - y0) * k + 50];
       const c = document.createElement('canvas'); c.width = (hi(0) - x0) * k + 500; c.height = 1500; const x = c.getContext('2d'); x.fillStyle = '#ccd1d5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = x.strokeStyle = '#b0805f'; x.lineWidth = .7;
@@ -238,12 +272,13 @@ async function example() {
 
 const file = (id, act) => $(id).addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { await act(f); refresh(); } catch (x) { refresh(); say(`Could not open ${f.name}: ${x.message || 'unknown file type'}`); } });
 file('photo', async f => { const v = view; let b; try { b = await createImageBitmap(f); } catch { throw new Error('this browser cannot read that picture. Try a JPG or PNG.'); } setShot(v, b); b.close(); });
-file('scan', async f => { if (f.size > 150e6) throw new Error('it is over 150 MB. Export a smaller version.'); setScan(/\.obj$/i.test(f.name) ? M.readObj(await f.text()) : M.readGlb(await f.arrayBuffer())); });
-$('mPhotos').onclick = () => { mode = 'photos'; refresh(); }; $('mScan').onclick = () => { mode = 'scan'; refresh(); };
+file('scan', async f => { $('own').value = ''; if (f.size > 150e6) throw new Error('it is over 150 MB. Export a smaller version.'); setScan(/\.obj$/i.test(f.name) ? M.readObj(await f.text()) : M.readGlb(await f.arrayBuffer())); });
+$('mPhotos').onclick = () => { mode = 'photos'; refresh(); }; $('mScan').onclick = () => { mode = 'scan'; refresh(); findWishes(); };
+listOwn(); $('own').onchange = e => pickOwn(e.target.value);
 $('vFront').onclick = () => { view = 'front'; refresh(); }; $('vSide').onclick = () => { view = 'side'; refresh(); };
 $('undo').onclick = () => { if (mode === 'photos') { const s = shot(view); s.joints.pop(); s.edges = null; } else if (scan) { sj().pop(); paintScan(); } refresh(); };
 $('tip').onclick = () => { const p = scan.mesh.pos, q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 3) q.set([p[i], p[i + 2], -p[i + 1]], i); setScan({ ...scan.mesh, pos: q }); refresh(); };
-for (const b of document.querySelectorAll('[data-part]')) b.onclick = () => { if (busy) return; part = b.dataset.part; view = 'front'; $('len').value = typedLen[part]; if (scan) paintScan(); result(); refresh(); };
+for (const b of document.querySelectorAll('[data-part]')) b.onclick = () => { if (busy) return; part = b.dataset.part; view = 'front'; $('len').value = typedLen[part]; if (scan) paintScan(); if (body) show(true); result(); refresh(); };
 $('len').oninput = () => { typedLen[part] = $('len').value; }; $('reset').onclick = () => { controls = M.neutral(); done = {}; show(); result(); refresh(); };
 $('example').onclick = example; $('go').onclick = match; $('body').onchange = load;
 addEventListener('resize', () => { if (mode === 'photos') drawPhoto(); else ref3.draw(); out.draw(); });

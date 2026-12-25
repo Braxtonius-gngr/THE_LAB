@@ -1,5 +1,5 @@
 // Reference matching: read a reference (two photos, or a 3D scan), read the lab body the same way, and
-// change the body until the two sets of numbers agree. One part at a time: arm, leg or torso. No DOM and
+// change the body until the two sets of numbers agree. One part at a time: torso, leg, arm or hand. No DOM and
 // no Three.js in here, so tools/match/test.mjs runs the same code as lab/match.html.
 //
 // Everything becomes one "reading": { lengths, w, d }, plus { shoulder } for the torso: one width (seen
@@ -18,6 +18,10 @@ export const PARTS = {
   // from halfway down the thigh: higher up, the legs touch
   leg: { segments: ['thigh', 'lower leg'], fit: [[0, .5], [0, .68], [0, .86], ...LIMB], check: [[0, .59], [0, .77], ...LIMB_CHECK], reach: .42, ease: .25 },
   // from the base of the neck to the middle of the hips, starting well below the armpits
+  // across the knuckles, the only stretch clear of both the thumb and the gaps between fingers on every
+  // lab body; so the check stations sit close to the fit one. Fingers get their length from the middle one: on some
+  // lab bodies the fingers are joined together, so single fingers can't be read or changed
+  hand: { segments: ['palm', 'fingers'], fit: [[0, .9]], check: [[0, .87], [0, .92]], reach: .85, ease: 0 },
   torso: { segments: ['torso'], fit: [[0, .5], [0, .59], [0, .68], [0, .78], [0, 1, 1]], check: [[0, .545], [0, .635], [0, .73], [0, .9, 1]], reach: .62, ease: 0 },
 };
 
@@ -120,20 +124,41 @@ function groupOf(bone) {
   const k = m[2] === 'Toe' ? 'Foot' : m[2], part = CHAIN.arm.includes(k) ? 'arm' : 'leg';
   return group(part, SIDES.indexOf(m[1]), CHAIN[part].indexOf(k));
 }
-export function bodyOf(glb) {
+// How far along the hand, wrist to middle fingertip, the fingers begin. Read off each body by eye.
+const FINGERS = { 'adult-base-01': .61, dante: .58, 'adult-base-02': .57, cole: .6, rodin: .47, tommy: .62 };
+export function bodyOf(glb, id) {
   const J = glb.joints, n = glb.pos.length / 3, held = new Float32Array(n * G), g = glb.names.map(groupOf), at = {};
   const need = ['neck', ...SIDES.flatMap(s => [...CHAIN.arm, ...CHAIN.leg].map(b => s + b))];
   for (const b of need) if (!J[b]) throw new Error(`This body has no ${b} bone.`);
   for (let i = 0; i < n * 4; i++) if (glb.amt[i]) held[(i >> 2) * G + g[glb.who[i]]] += glb.amt[i];
   for (const p of ['arm', 'leg']) at[p] = SIDES.map(s => CHAIN[p].map(b => J[s + b]));
   at.torso = [J.neck, mad([0, 0, 0], J.LeftUpLeg.map((x, i) => x + J.RightUpLeg[i]), .5)];
+  const palms = SIDES.map((_, q) => palm(glb.pos, held, at.arm[q][2], group('arm', q, 2), FINGERS[id] || .59));
+  at.hand = palms.map(x => x.joints); at.normal = palms.map(x => x.normal);
   return { pos: glb.pos, tri: glb.tri, held, at };
 }
+// Hands have no usable bones on most bodies, so find them from the shape: the point furthest from the
+// wrist is the middle fingertip, and the way the palm is thinnest is the way it faces.
+function palm(pos, held, wrist, g, share) {
+  const V = []; for (let i = 0; i < pos.length / 3; i++) if (held[i * G + g] > .5) V.push(sub([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]], wrist));
+  const mean = L => L.reduce((s, v) => mad(s, v, 1 / L.length), [0, 0, 0]), reach = Math.max(...V.map(v => Math.hypot(...v)));
+  const tip = mean(V.filter(v => Math.hypot(...v) > reach - .004)), L = Math.hypot(...tip), x = tip.map(c => c / L);
+  const mid = V.filter(v => { const t = dot(v, x) / L; return t > .45 && t < .6; }), c = mean(mid);
+  // spread of the palm across the hand, as a 2 x 2 matrix; its smaller axis is the thickness
+  const [f] = frames([[0, 0, 0], tip]); let a = 0, b = 0, d = 0;
+  for (const v of mid) { const q = sub(v, c), u = dot(q, f.side), w = dot(q, f.deep); a += u * u; b += u * w; d += w * w; }
+  const turn = Math.atan2(2 * b, a - d) / 2 + Math.PI / 2, normal = mad(mad([0, 0, 0], f.side, Math.cos(turn)), f.deep, Math.sin(turn));
+  const at = mad([0, 0, 0], x, L * share), slice = mean(V.filter(v => Math.abs(dot(v, x) / L - share) < .04));
+  return { normal, joints: [wrist, mad(wrist, mad(at, normal, dot(sub(slice, at), normal)), 1), mad(wrist, tip, 1)] };
+}
+// Which way the front of a part faces: only hands have their own.
+export const facing = (body, part, side = 0) => part === 'hand' ? body.at.normal[side] : undefined;
 export const jointsOf = (body, part, side = 0) => part === 'torso' ? body.at.torso : body.at[part][side];
 
 // How much of a vertex belongs to a part. For the torso that is everything but the arms.
 function share(body, i, part, side) {
   const h = body.held, o = i * G; let s = 0;
+  if (part === 'hand') return h[o + group('arm', side, 2)];
   if (part === 'torso') { s = 1; for (const q of [0, 1]) for (let k = 0; k < 3; k++) s -= h[o + group('arm', q, k)]; return s; }
   for (let k = 0; k < 3; k++) s += h[o + group(part, side, k)];
   return s;
@@ -212,7 +237,7 @@ export function readSurface(mesh, part, joints, stations = PARTS[part].fit, { fr
 // The lab body read the same way.
 export function readBody(body, part, side = 0, stations) {
   const j = jointsOf(body, part, side);
-  return readSurface(only(body, part, side), part, part === 'torso' ? [...j, body.at.arm[0][0]] : j, stations);
+  return readSurface(only(body, part, side), part, part === 'torso' ? [...j, body.at.arm[0][0]] : j, stations, { front: facing(body, part, side) });
 }
 
 // ---------- reading a photo ----------
@@ -262,7 +287,7 @@ export function readPhotos(part, front, side, length, stations = PARTS[part].fit
 
 // ---------- changing the body ----------
 const ones = part => ({ l: PARTS[part].segments.map(() => 1), w: PARTS[part].fit.map(() => 1), d: PARTS[part].fit.map(() => 1) });
-export const neutral = () => ({ arm: [ones('arm'), ones('arm')], leg: [ones('leg'), ones('leg')], torso: { ...ones('torso'), shoulder: 1 } });
+export const neutral = () => ({ arm: [ones('arm'), ones('arm')], leg: [ones('leg'), ones('leg')], hand: [ones('hand'), ones('hand')], torso: { ...ones('torso'), shoulder: 1 } });
 
 // Straight lines between [x, value] points, flat beyond both ends.
 function line(P, x) {
@@ -284,12 +309,24 @@ export function reshape(body, c) {
     const r = sub(p, F.from), h = dot(r, F.axis), t = h / L, up = h < 0 ? h + L - L * k.l[0] : t > 1 ? h : L - (L - h) * k.l[0];
     return mad(mad(mad(F.from, F.axis, up), F.side, dot(r, F.side) * line(W, t)), F.deep, dot(r, F.deep) * line(D, t));
   };
-  const at = { torso: [trunk(body.at.torso[0]), hips], arm: [], leg: [] }, limbs = [];
+  const at = { torso: [trunk(body.at.torso[0]), hips], arm: [], leg: [], hand: [], normal: body.at.normal }, limbs = [];
   for (const part of ['arm', 'leg']) for (const side of [0, 1]) {
     const own = body.at[part][side], f = frames(own), q = c[part][side], J = [trunk(own[0])];
     for (const s of [0, 1]) J.push(mad(J[s], f[s].axis, f[s].length * q.l[s]));
-    at[part][side] = J; limbs.push({ f, q, J, w: curve(part, q.w), d: curve(part, q.d), g: group(part, side, 0), slide: sub(J[2], own[2]) });
+    at[part][side] = J; limbs.push({ part, side, f, q, J, w: curve(part, q.w), d: curve(part, q.d), g: group(part, side, 0), slide: sub(J[2], own[2]) });
   }
+  const hands = [0, 1].map(side => {
+    const own = body.at.hand[side], f = frames(own, body.at.normal[side]), q = c.hand[side], J = [at.arm[side][2]], P = PARTS.hand.fit;
+    for (const s of [0, 1]) J.push(mad(J[s], f[s].axis, f[s].length * q.l[s]));
+    at.hand[side] = J;
+    // eases in from the wrist, then the fingers keep the size of the palm's far end
+    const w = [[0, 1], ...P.map(([, t], i) => [t, q.w[i]])], d = [[0, 1], ...P.map(([, t], i) => [t, q.d[i]])];
+    return p => {
+      const h = dot(sub(p, f[0].from), f[0].axis) / f[0].length, u = Math.min(1, Math.max(0, (h - .85) / .3)), mix = u * u * (3 - 2 * u);
+      const move = s => { const r = sub(p, f[s].from), along = dot(r, f[s].axis), t = s ? 1 : h; return mad(mad(mad(J[s], f[s].axis, along < 0 && !s ? along : along * q.l[s]), f[s].side, dot(r, f[s].side) * line(w, t)), f[s].deep, dot(r, f[s].deep) * line(d, t)); };
+      return mad(mad([0, 0, 0], move(0), 1 - mix), move(1), mix);
+    };
+  });
   const lift = sub(at.torso[0], body.at.torso[0]), n = body.pos.length / 3, pos = new Float64Array(n * 3), H = body.held;
   for (let i = 0; i < n; i++) {
     const p = [body.pos[i * 3], body.pos[i * 3 + 1], body.pos[i * 3 + 2]], o = i * G;
@@ -303,7 +340,7 @@ export function reshape(body, c) {
         const run = t < 0 ? h : t > 1 ? f.length * b.q.l[s] + h - f.length : h * b.q.l[s];
         add(mad(mad(mad(b.J[s], f.axis, run), f.side, dot(r, f.side) * line(b.w, x)), f.deep, dot(r, f.deep) * line(b.d, x)), w);
       }
-      if (H[o + b.g + 2]) add(mad(p, b.slide, 1), H[o + b.g + 2]);
+      if (H[o + b.g + 2]) add(b.part === 'arm' ? hands[b.side](p) : mad(p, b.slide, 1), H[o + b.g + 2]);
     }
     pos.set(sum ? mad([0, 0, 0], out, 1 / sum) : p, i * 3);
   }
@@ -368,6 +405,11 @@ export function fit(body, controls, part, target, { rounds = 25, min = .5, max =
 // One lab body as a flat drawing, posed the way the page asks for: for the example button and the tests.
 // Returns { pts: [[x, y]], tri, joints } in metres, y down.
 export function drawing(body, part, view) {
+  if (part === 'hand') {
+    const m = only(body, 'hand', 0, .02), [f] = frames(jointsOf(body, 'hand'), facing(body, 'hand')), flat = p => [dot(p, view === 'front' ? f.side : f.deep), dot(p, f.axis)], pts = [];
+    for (let i = 0; i < m.pos.length; i += 3) pts.push(flat(m.pos.subarray(i, i + 3)));
+    return { pts, tri: m.tri, joints: jointsOf(body, 'hand').map(flat) };
+  }
   const m = part === 'arm' ? only(body, 'arm', 0, .02) : view === 'side' ? only(body, 'torso') : body;   // side-on, the arms are held out of the way
   const [F] = frames(jointsOf(body, 'arm', 0)), flat = p => view === 'front' ? [p[0], -p[1]] : part === 'arm' ? [dot(p, F.deep), dot(p, F.axis)] : [p[2], -p[1]];
   const pts = []; for (let i = 0; i < m.pos.length; i += 3) pts.push(flat(m.pos.subarray(i, i + 3)));
