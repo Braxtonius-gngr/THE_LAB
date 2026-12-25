@@ -74,10 +74,12 @@ python3 -m http.server 8765     # repo root
 # window.__world exposes RES, arrive(key), depart(R), bassSound, listener, voice, nav
 ```
 
-## Reference matching (2026-12-25, branch `claude/reference-match-arm`)
-- [`lab/match.html`](lab/match.html) copies the shape of a real left arm onto a lab body, from a front and side photo or a GLB/OBJ scan. The maths is in [`lab/match.mjs`](lab/match.mjs) (no DOM, no Three.js); tests: `node tools/match/test.mjs`.
-- It reads width and depth at 8 places plus two lengths, changes the arm until they agree, and scores itself at 6 places the fit never used. No randomness: same input, same arm.
+## Reference matching (2026-12-25)
+- [`lab/match.html`](lab/match.html) copies the shape of a real torso, legs and arms onto a lab body, one part at a time, from a front and side photo or a GLB/OBJ scan. The maths is in [`lab/match.mjs`](lab/match.mjs) (no DOM, no Three.js); tests: `node tools/match/test.mjs` (about 35 s; add a group name such as `photos-leg` to run one).
+- Each part has fixed places where width and depth are read (`PARTS`), and other places, never shown to the fit, where it is scored. No randomness: same input, same body.
+- One arm or leg is measured and both sides get its shape. Thighs are partly held by the other leg's bone, so `fit` takes turns between the two until neither moves.
+- The hips are read for width only, never depth. Hands, feet, neck and head keep the lab body's own shape. The chest above the armpits is not measured, only the shoulder width.
 - Tested only on made references (lab bodies and drawn photos), not yet on a real photo or phone scan.
-- It shows and saves numbers (`arm-match.json`); nothing loads them into the world yet, and the elbow and wrist bones would have to move with the new lengths when that is added.
+- It shows and saves numbers (`body-match.json`); nothing loads them into the world yet, and the bones would have to move with the new lengths when that is added.
 - Tariq is left out: his rig's elbow bone sits by the wrist.
-- Next: a real reference, then physique, hands, face.
+- Next: a real reference, then hands, face.
