@@ -259,7 +259,7 @@ export function rig(T, mesh, points) {
   if (points.neck[1] - Math.max(points.LeftUpLeg[1], points.RightUpLeg[1]) < mesh.height * .1) throw new Error('The neck dot has to be above the hip dots.');
   const F = place(T, mesh, points), one = weld(mesh.pos), N = normals(mesh.pos, one, mesh.tri), { who, amt } = follow(T, F, mesh, one, N);
   const bones = T.names.map(n => ({ name: n, up: T.up[n], at: F.J[n], turn: times(F.R[n], T.turnOf[n]), back: flip(F.R[n]) }));
-  return straighten(mesh, N, who, amt, bones);
+  return { ...straighten(mesh, N, who, amt, bones), part: partsOf(T, { who, amt }) };
 }
 // Undo each bone's turn (`back`): that is the lab stance, with the model's own limb lengths. Normals and face shapes turn along.
 function straighten(mesh, N, who, amt, bones) {
@@ -317,17 +317,25 @@ export function upright(S) {
 export const ownPoints = (S, mesh) => Object.fromEntries(POINTS.map(n => [n, mesh.move(S.at[S.names.indexOf(n)])]));
 // Like rig, but the model keeps its own bones and weights, so fingers and anything else it can move stay.
 // Loose pieces (glasses, eyes) go with the bone they hang from; pieces hanging from nothing copy Marco's skin.
-export function rigOwn(T, mesh, S) {
-  const F = place(T, mesh, ownPoints(S, mesh)), one = weld(mesh.pos), N = normals(mesh.pos, one, mesh.tri), n = mesh.pos.length / 3, who = Uint16Array.from(mesh.who), amt = Float32Array.from(mesh.amt); let lent = null;
+// `lab` names the parts (see PARTS) that should use the lab's rigging instead of the model's; the two fade into
+// each other at the seam. Which part a point belongs to is judged by where it is, not by the model's own weights.
+export function rigOwn(T, mesh, S, { lab = [] } = {}) {
+  const F = place(T, mesh, ownPoints(S, mesh)), one = weld(mesh.pos), N = normals(mesh.pos, one, mesh.tri), n = mesh.pos.length / 3, who = Uint16Array.from(mesh.who), amt = Float32Array.from(mesh.amt), lent = follow(T, F, mesh, one, N), swap = T.names.map(x => lab.includes(partOf(x)));
   const order = [], visit = i => { if (order.includes(i)) return; if (S.up[i] >= 0) visit(S.up[i]); order.push(i); }; S.names.forEach((_, i) => visit(i)); const slot = []; order.forEach((o, i) => { slot[o] = i; });
   const home = name => { for (let x = name; x; x = T.up[x]) { const i = S.names.indexOf(x); if (i >= 0) return i; } return S.names.indexOf(TOP); };
   for (const p of mesh.parts) {
     let hang = -1; for (let q = p.node; q !== undefined && hang < 0; q = S.over[q]) if (S.spot.has(q)) hang = S.spot.get(q);
     for (let i = p.base; i < p.base + p.count; i++) {
       const sum = amt[i * 4] + amt[i * 4 + 1] + amt[i * 4 + 2] + amt[i * 4 + 3];
-      if (sum > 0) { for (let c = 0; c < 4; c++) amt[i * 4 + c] /= sum; continue; }
+      if (sum > 0) {
+        for (let c = 0; c < 4; c++) amt[i * 4 + c] /= sum;
+        let s = 0; for (let c = 0; c < 4; c++) if (swap[lent.who[i * 4 + c]]) s += lent.amt[i * 4 + c]; if (!s) continue; s = Math.min(1, s * 2);   // whatever is mostly in the part changes over completely
+       
+        const mixed = new Map(), add = (b, w) => { if (w > 0) mixed.set(b, (mixed.get(b) || 0) + w); }; for (let c = 0; c < 4; c++) { add(who[i * 4 + c], amt[i * 4 + c] * (1 - s)); add(home(T.names[lent.who[i * 4 + c]]), lent.amt[i * 4 + c] * s); }
+        const l = [...mixed].sort((a, b) => b[1] - a[1]).slice(0, 4), all = l.reduce((a, b) => a + b[1], 0); for (let c = 0; c < 4; c++) { who[i * 4 + c] = l[c]?.[0] ?? 0; amt[i * 4 + c] = l[c] ? l[c][1] / all : 0; } continue;
+      }
       if (hang >= 0) { who[i * 4] = hang; amt[i * 4] = 1; continue; }
-      lent ||= follow(T, F, mesh, one, N); for (let c = 0; c < 4; c++) { who[i * 4 + c] = home(T.names[lent.who[i * 4 + c]]); amt[i * 4 + c] = lent.amt[i * 4 + c]; }
+      for (let c = 0; c < 4; c++) { who[i * 4 + c] = home(T.names[lent.who[i * 4 + c]]); amt[i * 4 + c] = lent.amt[i * 4 + c]; }
     }
   }
   const bones = [];
@@ -335,7 +343,41 @@ export function rigOwn(T, mesh, S) {
     const m = mesh.worldAt[S.nodes[i]], x = unit([m[0], m[1], m[2]]), z = unit(cross(x, [m[4], m[5], m[6]])), up = S.up[i] < 0 ? undefined : S.names[S.up[i]], name = S.names[i];
     bones.push({ name, up, at: mesh.move(S.at[i]), turn: times(mesh.turned, [...x, ...cross(z, x), ...z]), back: S.known[i] && F.R[name] ? flip(F.R[name]) : up ? bones[slot[S.up[i]]].back : I3 });
   }
-  return straighten(mesh, N, who.map(w => slot[w]), amt, bones);
+  return { ...straighten(mesh, N, who.map(w => slot[w]), amt, bones), part: partsOf(T, lent) };
+}
+
+// rigOwn, checked: a part that bends badly on the model's own rigging is moved to the lab's when that is better.
+// `lab` is what the owner picked per part ({ Hands: true }); a part left out is decided here.
+export function rigBest(T, mesh, S, lab = {}) {
+  const asked = PARTS.filter(p => lab[p]); let c = rigOwn(T, mesh, S, { lab: asked }), s = strain(c, mesh); const bad = PARTS.filter(p => lab[p] === undefined && s[p] > TOO_FAR); if (!bad.length) return { c, strain: s, lab: asked, swapped: [] };
+  let best = { c, strain: s, lab: asked, swapped: [] }; const total = x => PARTS.reduce((a, p) => a + Math.max(0, x[p] - TOO_FAR), 0);
+  // one bad part drags its neighbour along at the seam, so the worst goes first and the rest only if still needed
+  for (const p of bad.sort((a, b) => s[b] - s[a])) { if (best.strain[p] <= TOO_FAR) continue; const l = [...best.lab, p]; c = rigOwn(T, mesh, S, { lab: l }); s = strain(c, mesh); if (total(s) < total(best.strain) * .8) best = { c, strain: s, lab: l, swapped: [...best.swapped, p] }; }
+  return best;
+}
+
+// ---------- does each part bend well? ----------
+export const PARTS = ['Head', 'Body', 'Arms', 'Hands', 'Legs'];
+const partOf = n => /^(neck|[Hh]ead)/.test(n) ? 'Head' : /Hand/.test(n) ? 'Hands' : /Leg|Foot|Toe/.test(n) ? 'Legs' : /Arm|Shoulder/.test(n) ? 'Arms' : 'Body';
+const partsOf = (T, { who, amt }) => { const of = T.names.map(n => PARTS.indexOf(partOf(n))), out = new Uint8Array(who.length / 4); for (let i = 0; i < out.length; i++) { const s = [0, 0, 0, 0, 0]; for (let c = 0; c < 4; c++) s[of[who[i * 4 + c]]] += amt[i * 4 + c]; out[i] = s.indexOf(Math.max(...s)); } return out; };
+const bend = (ax, d) => { const a = d * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return ax === 'x' ? [1, 0, 0, 0, c, s, 0, -s, c] : ax === 'y' ? [c, 0, -s, 0, 1, 0, s, 0, c] : [c, s, 0, -s, c, 0, 0, 0, 1]; };
+const TRY = [
+  {}, { LeftUpLeg: bend('x', -95), RightUpLeg: bend('x', -95), LeftLeg: bend('x', 110), RightLeg: bend('x', 110), LeftArm: bend('x', -70), RightArm: bend('x', -70) },
+  { LeftArm: bend('z', 95), RightArm: bend('z', -95), LeftHand: bend('z', 40), RightHand: bend('z', -40) },
+  { LeftForeArm: bend('x', -110), RightForeArm: bend('x', -110), LeftHand: bend('x', 40), RightHand: bend('x', 40), Spine01: bend('y', 25), Head: bend('y', 40) },
+];
+export const TOO_FAR = 70;   // sound bodies stay under 45, a part tied to the wrong bone is in the hundreds
+// Puts a finished character through a few hard poses and says how far its skin is pulled out of shape, per part:
+// the worst one in five hundred edges, in mm on a 1.7 m body. `mesh` is the model it was made from.
+export function strain(C, mesh) {
+  const all = mesh.tri.length / 3, step = Math.max(1, Math.floor(all / 60000)), k = 1700 / mesh.height, spot = new Map(C.bones.map((b, i) => [b.name, i])), worst = {}, d = (A, a, b) => Math.hypot(A[a * 3] - A[b * 3], A[a * 3 + 1] - A[b * 3 + 1], A[a * 3 + 2] - A[b * 3 + 2]);
+  for (const P of TRY) {
+    const Q = [], J = []; C.bones.forEach((b, i) => { const u = spot.get(b.up), t = P[b.name]; J[i] = u === undefined ? b.at : mad(J[u], rot(Q[u], sub(b.at, C.bones[u].at)), 1); Q[i] = u === undefined ? t || I3 : t ? times(Q[u], t) : Q[u]; });
+    const pos = skin(C.pos, C.who, C.amt, (b, p) => mad(J[b], rot(Q[b], sub(p, C.bones[b].at)), 1)), pulls = PARTS.map(() => []);
+    for (let t = 0; t < all; t += step) for (let c = 0; c < 3; c++) { const a = mesh.tri[t * 3 + c], b = mesh.tri[t * 3 + (c + 1) % 3]; pulls[C.part[a]].push((d(pos, a, b) - d(mesh.pos, a, b)) * k); }
+    pulls.forEach((l, i) => { l.sort((a, b) => b - a); worst[PARTS[i]] = Math.max(worst[PARTS[i]] || 0, l.length ? l[Math.floor(l.length * .002)] : 0); });
+  }
+  return worst;
 }
 
 // A lab body changed on the Match page -> the same shape of result. It keeps its own skeleton and weights; the
@@ -431,9 +473,9 @@ export function about(buffer) {
   const v = new DataView(buffer.buffer || buffer, buffer.byteOffset || 0); if (v.byteLength < 20 || v.getUint32(0, true) !== 0x46546c67) return null;
   try { return JSON.parse(new TextDecoder().decode(new Uint8Array(v.buffer, v.byteOffset + 20, v.getUint32(12, true)))).asset?.extras?.lab || null; } catch (_) { return null; }
 }
-// The same file under another name.
-export function rename(glb, name) {
-  const v = new DataView(glb.buffer, glb.byteOffset), jl = v.getUint32(12, true), g = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jl))); Object.assign(g.asset.extras.lab, { id: idOf(name), name });
+// The same file under another name; `more` adds to its note (which pieces are switched off, say).
+export function rename(glb, name, more = {}) {
+  const v = new DataView(glb.buffer, glb.byteOffset), jl = v.getUint32(12, true), g = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jl))); Object.assign(g.asset.extras.lab, { ...more, id: idOf(name), name });
   const text = new TextEncoder().encode(JSON.stringify(g)), n = Math.ceil(text.length / 4) * 4, out = new Uint8Array(20 + n + glb.length - 20 - jl), w = new DataView(out.buffer);
   out.set(glb.subarray(0, 20)); out.fill(32, 20, 20 + n); out.set(text, 20); out.set(glb.subarray(20 + jl), 20 + n); w.setUint32(8, out.length, true); w.setUint32(12, n, true); return out;
 }

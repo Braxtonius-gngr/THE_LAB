@@ -101,6 +101,17 @@ function truth(g, height) {
   const tips = g.names.map((n, i) => [n, i]).filter(([n]) => /Hand(Thumb|Index|Middle|Ring|Pinky)[12]$/.test(n)), skins = x => tips.filter(([n]) => { const i = x.names.indexOf(n); return x.who.some((w, c) => w === i && x.amt[c] > .5); }).length, held = skins(g); check('own skeleton: fingers still hold their own skin', tips.length === 16 && held === skins(plain), `${held}, before ${skins(plain)}`);
   const s = stretch(g), was = stretch(plain); check('own skeleton: bends as cleanly as it did', s < was * 1.1, `${s.toFixed(1)} mm, before ${was.toFixed(1)} mm`);
 
+  // a part that did not take: every hand point tied to a foot
+  {
+    const good = C.rigBest(T, m, S); check('parts: a sound model keeps all its own rigging', !good.lab.length && !good.swapped.length, C.PARTS.map(p => `${p} ${good.strain[p].toFixed(0)}`).join(', '));
+    const foot = a.names.findIndex(n => /LeftFoot$/.test(n)), who = Uint16Array.from(a.who); good.c.part.forEach((p, i) => { if (C.PARTS[p] === 'Hands') for (let c = 0; c < 4; c++) who[i * 4 + c] = foot; });
+    const hurt = { ...a, who }, hm = C.stand(hurt, { height: 1.7, ...C.upright(S) }), raw = C.strain(C.rigOwn(T, hm, S), hm), fixed = C.rigBest(T, hm, S);
+    check('parts: broken hands are noticed and swapped, nothing else is', raw.Hands > C.TOO_FAR && fixed.swapped.join() === 'Hands' && C.PARTS.every(p => fixed.strain[p] < C.TOO_FAR), `${raw.Hands.toFixed(0)} mm, then ${fixed.strain.Hands.toFixed(0)}; swapped ${fixed.swapped}`);
+    const asked = C.rigBest(T, hm, S, { Hands: false }); check('parts: what the owner picks is not overruled', !asked.lab.includes('Hands'));
+    const legs = C.rigBest(T, m, S, { Legs: true }).c; let same = true; good.c.part.forEach((p, i) => { if (['Head', 'Hands', 'Arms'].includes(C.PARTS[p])) for (let c = 0; c < 4; c++) if (Math.abs(legs.amt[i * 4 + c] - good.c.amt[i * 4 + c]) > 1e-6) same = false; }); check('parts: swapping the legs leaves head, arms and hands alone', legs && same);
+    const noted = C.about(C.rename(glb, 'n', { off: { face: true, pieces: ['Coat'] } })); check('parts: what is switched off is remembered in the file', noted.off.face && noted.off.pieces[0] === 'Coat' && C.about(C.rename(C.rename(glb, 'n', { off: { face: true, pieces: [] } }), 'm')).off.face);
+  }
+
   // the usual download: a skeleton saved with the arms straight out
   {
     const src = C.mannequin(), up = C.stand(src, { height: 1.78 }), K = truth({ pos: src.pos, joints: src.known }, 1.78), c = C.rig(T, up, K), mid = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t), hips = mid(K.LeftUpLeg, K.RightUpLeg, .5), at = {};

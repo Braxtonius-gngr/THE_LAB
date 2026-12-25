@@ -37,6 +37,7 @@ import { GLTFLoader } from '../assets/vendor/three/three.addons.js';
 import { attachAnatomy, rollAnatomy } from '../world/attach-anatomy.mjs';
 import { wear } from '../world/garments.mjs';
 import { captureRest, retargetClip, clipLabel } from '../world/retarget.mjs';
+import { about } from './character.mjs';
 
 const isPhone = matchMedia('(pointer:coarse)').matches || innerWidth < 800;
 const r = new THREE.WebGLRenderer({ antialias: true });
@@ -194,8 +195,8 @@ async function show() {
   }
   await fillOutfits(b);
   // a saved character that came in pieces (clothes, hair, glasses): each can be switched off
-  const parts = []; if (b.glb) current.traverse(o => { if (o.isMesh) parts.push(o); });
-  document.getElementById('pieces').replaceChildren(...(parts.length > 1 ? parts : []).map(o => { const c = document.createElement('button'); c.className = 'chip on'; c.textContent = o.name.replace(/_/g, ' ') || 'Piece'; c.setAttribute('aria-pressed', 'true'); c.onclick = () => { o.visible = !o.visible; c.classList.toggle('on', o.visible); c.setAttribute('aria-pressed', o.visible); }; return c; }));
+  const parts = [], gone = (b.glb && about(b.glb)?.off?.pieces) || []; if (b.glb) current.traverse(o => { if (o.isMesh) parts.push(o); });
+  document.getElementById('pieces').replaceChildren(...(parts.length > 1 ? parts : []).map(o => { const c = document.createElement('button'); o.visible = !gone.includes(o.name); c.className = 'chip'; c.classList.toggle('on', o.visible); c.textContent = o.name.replace(/_/g, ' ') || 'Piece'; c.setAttribute('aria-pressed', o.visible); c.onclick = () => { o.visible = !o.visible; c.classList.toggle('on', o.visible); c.setAttribute('aria-pressed', o.visible); }; return c; }));
   anatBtn.hidden = presetSel.hidden = physBtn.hidden = rerollBtn.hidden = !b.anatomy; physBtn.classList.add('on'); anatBtn.classList.toggle('on', anatOn);
   let tris = 0;
   current.traverse(o => { if (o.isMesh) { o.castShadow = true; tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; } });
