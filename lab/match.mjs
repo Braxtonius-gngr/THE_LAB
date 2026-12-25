@@ -1,17 +1,25 @@
-// Reference matching, arm first: read a reference (two photos, or a 3D scan), read the lab body the
-// same way, and change the body's arm until the two sets of numbers agree. No DOM and no Three.js in
-// here, so tools/match/test.mjs runs the same code as lab/match.html.
+// Reference matching: read a reference (two photos, or a 3D scan), read the lab body the same way, and
+// change the body until the two sets of numbers agree. One part at a time: arm, leg or torso. No DOM and
+// no Three.js in here, so tools/match/test.mjs runs the same code as lab/match.html.
 //
-// Everything becomes one "reading": { lengths: [upper, fore], w: [...], d: [...] }, one width (seen
-// from the front) and one depth (seen from the side) per station along the arm, in metres.
-// There is no randomness anywhere: the same reference and settings always give the same arm.
+// Everything becomes one "reading": { lengths, w, d }, plus { shoulder } for the torso: one width (seen
+// from the front) and one depth (seen from the side) per station along the part, in metres.
+// There is no randomness anywhere: the same reference and settings always give the same body.
 
-// [segment, t]: segment 0 is shoulder to elbow, 1 is elbow to wrist; t runs 0..1 along it.
-// They start past the armpit: higher up, a slice across the arm runs into the chest.
-export const FIT = [[0, .58], [0, .7], [0, .85], [1, .15], [1, .3], [1, .5], [1, .7], [1, .9]];
-// Never used by the fit. The score comes from these, so it can't just repeat what the fit was told.
-export const CHECK = [[0, .64], [0, .78], [1, .225], [1, .4], [1, .6], [1, .8]];
-const REACH = .42;   // how far from the bone to look, as a share of that segment's length
+// A station is [segment, t]: t runs 0..1 along that segment. `fit` stations drive the matching; `check`
+// stations never do, and the score comes from those, so it can't just repeat what the fit was told.
+// A third value of 1 means width only. Around the hips only width is read, never depth: clothes and
+// posture decide the depth there, and that area is not something this page copies.
+// reach: how far from the bone to look, as a share of the segment. ease: where changes start to fade in.
+const LIMB = [[1, .15], [1, .3], [1, .5], [1, .7], [1, .9]], LIMB_CHECK = [[1, .225], [1, .4], [1, .6], [1, .8]];
+export const PARTS = {
+  // from past the armpit: higher up, a slice across the arm runs into the chest
+  arm: { segments: ['upper arm', 'forearm'], fit: [[0, .58], [0, .7], [0, .85], ...LIMB], check: [[0, .64], [0, .78], ...LIMB_CHECK], reach: .42, ease: .15 },
+  // from halfway down the thigh: higher up, the legs touch
+  leg: { segments: ['thigh', 'lower leg'], fit: [[0, .5], [0, .68], [0, .86], ...LIMB], check: [[0, .59], [0, .77], ...LIMB_CHECK], reach: .42, ease: .25 },
+  // from the base of the neck to the middle of the hips, starting well below the armpits
+  torso: { segments: ['torso'], fit: [[0, .5], [0, .59], [0, .68], [0, .78], [0, 1, 1]], check: [[0, .545], [0, .635], [0, .73], [0, .9, 1]], reach: .62, ease: 0 },
+};
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const mad = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -38,7 +46,7 @@ function local(n) {
 }
 const put = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 
-// GLB -> { pos, tri, joints: {name: [x,y,z]}, influence(vertex, name) }, posed as the file stands.
+// GLB -> { pos, tri, joints: {name: [x,y,z]}, names, who, amt } (who/amt: four bones per vertex), posed as the file stands.
 export function readGlb(buffer) {
   const v = new DataView(buffer);
   if (buffer.byteLength < 20 || v.getUint32(0, true) !== 0x46546c67) throw new Error('This is not a GLB file.');
@@ -85,8 +93,7 @@ export function readGlb(buffer) {
     }
   });
   if (!tri.length) throw new Error('No surface found in this file.');
-  const influence = (k, name) => { const x = names.indexOf(name); let s = 0; for (let c = 0; c < 4; c++) if (who[k * 4 + c] === x) s += amt[k * 4 + c]; return s; };
-  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), joints, influence };
+  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), joints, names, who, amt };
 }
 
 export function readObj(text) {
@@ -103,44 +110,62 @@ export function readObj(text) {
   return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri) };
 }
 
-// The lab body's left arm: its own small mesh plus how much each bone holds each vertex.
-export function armOf(body) {
-  const j = body.joints, need = ['LeftArm', 'LeftForeArm', 'LeftHand'];
-  for (const n of need) if (!j[n]) throw new Error(`This body has no ${n} bone.`);
-  const n = body.pos.length / 3, held = new Float64Array(n), w = [];
-  const hand = Object.keys(j).filter(k => k.startsWith('LeftHand'));
-  for (let k = 0; k < n; k++) {
-    const u = body.influence(k, 'LeftArm'), f = body.influence(k, 'LeftForeArm'), h = hand.reduce((s, x) => s + body.influence(k, x), 0);
-    w.push([u, f, h]); held[k] = u + f + h;
-  }
-  const map = new Map(), pos = [], tri = [], weight = [];
+// ---------- the lab body ----------
+// Every vertex is shared out between 14 groups: torso, head, then six per side.
+const TORSO = 0, HEAD = 1, G = 14, SIDES = ['Left', 'Right'], CHAIN = { arm: ['Arm', 'ForeArm', 'Hand'], leg: ['UpLeg', 'Leg', 'Foot'] }, FIRST = { arm: 2, leg: 5 };
+const group = (part, side, k) => FIRST[part] + side * 6 + k;
+function groupOf(bone) {
+  if (/^(neck|head)/i.test(bone)) return HEAD;
+  const m = /^(Left|Right)(ForeArm|Arm|Hand|UpLeg|Leg|Foot|Toe)/.exec(bone); if (!m) return TORSO;
+  const k = m[2] === 'Toe' ? 'Foot' : m[2], part = CHAIN.arm.includes(k) ? 'arm' : 'leg';
+  return group(part, SIDES.indexOf(m[1]), CHAIN[part].indexOf(k));
+}
+export function bodyOf(glb) {
+  const J = glb.joints, n = glb.pos.length / 3, held = new Float32Array(n * G), g = glb.names.map(groupOf), at = {};
+  const need = ['neck', ...SIDES.flatMap(s => [...CHAIN.arm, ...CHAIN.leg].map(b => s + b))];
+  for (const b of need) if (!J[b]) throw new Error(`This body has no ${b} bone.`);
+  for (let i = 0; i < n * 4; i++) if (glb.amt[i]) held[(i >> 2) * G + g[glb.who[i]]] += glb.amt[i];
+  for (const p of ['arm', 'leg']) at[p] = SIDES.map(s => CHAIN[p].map(b => J[s + b]));
+  at.torso = [J.neck, mad([0, 0, 0], J.LeftUpLeg.map((x, i) => x + J.RightUpLeg[i]), .5)];
+  return { pos: glb.pos, tri: glb.tri, held, at };
+}
+export const jointsOf = (body, part, side = 0) => part === 'torso' ? body.at.torso : body.at[part][side];
+
+// How much of a vertex belongs to a part. For the torso that is everything but the arms.
+function share(body, i, part, side) {
+  const h = body.held, o = i * G; let s = 0;
+  if (part === 'torso') { s = 1; for (const q of [0, 1]) for (let k = 0; k < 3; k++) s -= h[o + group('arm', q, k)]; return s; }
+  for (let k = 0; k < 3; k++) s += h[o + group(part, side, k)];
+  return s;
+}
+// Just the triangles of one part, as a smaller body. min .5: the part itself; lower: with its surroundings.
+export function only(body, part, side = 0, min = .5) {
+  const map = new Map(), pos = [], tri = [], held = [];
   for (let k = 0; k < body.tri.length; k += 3) {
-    const t = [body.tri[k], body.tri[k + 1], body.tri[k + 2]];
-    if (Math.min(held[t[0]], held[t[1]], held[t[2]]) < .02) continue;
-    for (const i of t) {
-      if (!map.has(i)) { map.set(i, map.size); pos.push(body.pos[i * 3], body.pos[i * 3 + 1], body.pos[i * 3 + 2]); weight.push(w[i]); }
+    let ok = true; for (let c = 0; c < 3; c++) if (share(body, body.tri[k + c], part, side) <= min) { ok = false; break; }
+    if (!ok) continue;
+    for (let c = 0; c < 3; c++) {
+      const i = body.tri[k + c];
+      if (!map.has(i)) { map.set(i, map.size); pos.push(body.pos[i * 3], body.pos[i * 3 + 1], body.pos[i * 3 + 2]); for (let q = 0; q < G; q++) held.push(body.held[i * G + q]); }
       tri.push(map.get(i));
     }
   }
-  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), weight, joints: need.map(x => j[x]) };
+  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), held: Float32Array.from(held), at: body.at };
 }
 
 // ---------- reading a surface ----------
 // For each segment: its direction, the sideways direction seen from the front, and the depth direction.
 export function frames(joints, front = [0, 0, 1]) {
-  return [0, 1].map(s => {
+  return joints.slice(1).map((_, s) => {
     const a = sub(joints[s + 1], joints[s]), axis = unit(a), side = unit(cross(axis, front));
     return { from: joints[s], axis, side, deep: cross(side, axis), length: len(a) };
   });
 }
 
-// Is this triangle held mostly by the arm's own bones?
-export const isArm = (m, k) => [0, 1, 2].every(c => { const w = m.weight[m.tri[k + c]]; return w[0] + w[1] + w[2] > .5; });
-
 // Cut the surface at one station and measure the loop round the bone. Anything that reaches too far
 // (the chest, the other arm) is a separate loop and is left out. null when the arm can't be told apart.
-function cut(mesh, f, t) {
-  const at = mad(f.from, f.axis, t * f.length), reach = REACH * f.length, { pos, tri } = mesh;
+function cut(mesh, f, t, share) {
+  const at = mad(f.from, f.axis, t * f.length), reach = share * f.length, { pos, tri } = mesh;
   const id = new Map(), up = [], pts = [], [ax, ay, az] = f.axis, base = dot(at, f.axis);
   const high = (p, i) => p[i] * ax + p[i + 1] * ay + p[i + 2] * az - base;
   const root = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
@@ -155,8 +180,6 @@ function cut(mesh, f, t) {
     const i = tri[k] * 3, j = tri[k + 1] * 3, l = tri[k + 2] * 3;   // most triangles miss the cut: find that out cheaply
     const h = [high(pos, i), high(pos, j), high(pos, l)];
     if ((h[0] > 0) === (h[1] > 0) && (h[1] > 0) === (h[2] > 0)) continue;
-    // the lab arm knows which skin is arm: leave the chest out, or a shortened arm loses its top station
-    if (mesh.weight && !isArm(mesh, k)) continue;
     const v = [i, j, l].map(q => [pos[q], pos[q + 1], pos[q + 2]]), e = [];
     for (let c = 0; c < 3; c++) { const n = (c + 1) % 3; if ((h[c] > 0) !== (h[n] > 0)) e.push(node(v[c], v[n], h[c], h[n])); }
     up[root(e[0])] = root(e[1]);
@@ -178,17 +201,25 @@ function cut(mesh, f, t) {
   return { w: x1 - x0, d: y1 - y0, x0, x1, y0, y1 };
 }
 
+// joints: along the part; for the torso a third one, the shoulder joint, may follow.
 // scale: multiply the file's units by this to get metres.
-export function readSurface(mesh, joints, stations = FIT, { front, scale = 1 } = {}) {
-  const f = frames(joints, front), c = stations.map(([s, t]) => cut(mesh, f[s], t));
-  return { lengths: f.map(x => x.length * scale), w: c.map(x => x && x.w * scale), d: c.map(x => x && x.d * scale) };
+export function readSurface(mesh, part, joints, stations = PARTS[part].fit, { front, scale = 1 } = {}) {
+  const P = PARTS[part], n = P.segments.length, f = frames(joints.slice(0, n + 1), front), c = stations.map(([s, t]) => cut(mesh, f[s], t, P.reach));
+  const r = { lengths: f.map(x => x.length * scale), w: c.map(x => x && x.w * scale), d: c.map((x, i) => x && !stations[i][2] ? x.d * scale : null) };
+  if (part === 'torso' && joints[2]) r.shoulder = Math.abs(dot(sub(joints[2], joints[0]), f[0].side)) * scale;
+  return r;
+}
+// The lab body read the same way.
+export function readBody(body, part, side = 0, stations) {
+  const j = jointsOf(body, part, side);
+  return readSurface(only(body, part, side), part, part === 'torso' ? [...j, body.at.arm[0][0]] : j, stations);
 }
 
 // ---------- reading a photo ----------
 // img: { data, width, height } (canvas ImageData). joints: shoulder, elbow, wrist in pixels.
 // Walks out from the bone line on both sides until the colour stops looking like the arm.
 // Returns one { a, b } per station: the two edge points in pixels, or null when no edge was found.
-export function tracePhoto(img, joints, stations) {
+export function tracePhoto(img, part, joints, stations = PARTS[part].fit) {
   const px = (x, y) => {
     x = Math.min(img.width - 1.001, Math.max(0, x)); y = Math.min(img.height - 1.001, Math.max(0, y));
     const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, o = [0, 0, 0];
@@ -197,7 +228,7 @@ export function tracePhoto(img, joints, stations) {
   };
   return stations.map(([s, t]) => {
     const A = joints[s], B = joints[s + 1], L = Math.hypot(B[0] - A[0], B[1] - A[1]), ax = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], n = [-ax[1], ax[0]];
-    const at = [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t], R = REACH * L, step = .5;
+    const at = [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t], R = PARTS[part].reach * L, step = .5;
     // average a little way along the arm: calms grain, and the arm hardly changes over that distance
     const tone = r => { const o = [0, 0, 0]; for (const k of [-2, -1, 0, 1, 2]) { const q = px(at[0] + n[0] * r + ax[0] * k * L * .006, at[1] + n[1] * r + ax[1] * k * L * .006); for (let c = 0; c < 3; c++) o[c] += q[c] / 5; } return o; };
     const core = []; for (let r = -.05 * L; r <= .05 * L; r += step) core.push(tone(r));
@@ -214,50 +245,69 @@ export function tracePhoto(img, joints, stations) {
   });
 }
 
-// Two traced photos -> one reading. Each photo is scaled by its own shoulder-to-wrist length, so the
-// two can be taken from different distances. That only holds when the arm lies flat to the camera: an
-// arm pointing towards it looks short, and everything measured from it comes out too thick.
-// armLength: the real one, in metres.
-export function readPhotos(front, side, armLength) {
-  const seg = p => [0, 1].map(s => Math.hypot(p.joints[s + 1][0] - p.joints[s][0], p.joints[s + 1][1] - p.joints[s][1]));
-  const one = p => { const [u, f] = seg(p), k = armLength / (u + f); return { l: [u * k, f * k], e: p.edges.map(x => x && Math.hypot(x.a[0] - x.b[0], x.a[1] - x.b[1]) * k) }; };
-  const a = one(front), b = one(side);
-  return { lengths: [0, 1].map(s => (a.l[s] + b.l[s]) / 2), w: a.e, d: b.e };
+// Two traced photos -> one reading. Each photo is scaled by the part's own length, so the two can be
+// taken from different distances. That only holds when the part lies flat to the camera: an arm
+// pointing towards it looks short, and everything measured from it comes out too thick.
+// front, side: { joints, edges }. length: the real one from first joint to last, in metres.
+export function readPhotos(part, front, side, length, stations = PARTS[part].fit) {
+  const n = PARTS[part].segments.length, far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const one = p => {
+    const l = Array.from({ length: n }, (_, s) => far(p.joints[s], p.joints[s + 1])), k = length / l.reduce((a, b) => a + b, 0);
+    return { k, l: l.map(x => x * k), e: p.edges.map(x => x && far(x.a, x.b) * k) };
+  };
+  const a = one(front), b = one(side), r = { lengths: a.l.map((x, s) => (x + b.l[s]) / 2), w: a.e, d: b.e.map((x, i) => stations[i][2] ? null : x) };
+  if (part === 'torso') { const [p, q, s] = front.joints, L = far(p, q); r.shoulder = Math.abs((s[0] - p[0]) * (q[1] - p[1]) - (s[1] - p[1]) * (q[0] - p[0])) / L * a.k; }
+  return r;
 }
 
-// ---------- changing the arm ----------
-export const neutral = () => ({ l: [1, 1], w: FIT.map(() => 1), d: FIT.map(() => 1) });
+// ---------- changing the body ----------
+const ones = part => ({ l: PARTS[part].segments.map(() => 1), w: PARTS[part].fit.map(() => 1), d: PARTS[part].fit.map(() => 1) });
+export const neutral = () => ({ arm: [ones('arm'), ones('arm')], leg: [ones('leg'), ones('leg')], torso: { ...ones('torso'), shoulder: 1 } });
 
-// Size at any point along the arm: straight lines between stations, easing back to the body's own
-// size at the shoulder and the wrist so the arm still joins the chest and the hand.
-function along(v, s, t) {
-  const x = s + Math.min(1, Math.max(0, t)), P = [[.15, 1], ...FIT.map(([q, r], i) => [q + r, v[i]]), [2, 1 + (v[v.length - 1] - 1) * .6]];
-  if (x <= P[0][0]) return 1;
-  for (let i = 1; i < P.length; i++) if (x <= P[i][0]) { const u = (x - P[i - 1][0]) / (P[i][0] - P[i - 1][0]); return P[i - 1][1] + (P[i][1] - P[i - 1][1]) * u; }
+// Straight lines between [x, value] points, flat beyond both ends.
+function line(P, x) {
+  if (x <= P[0][0]) return P[0][1];
+  for (let i = 1; i < P.length; i++) if (x <= P[i][0]) return P[i - 1][1] + (P[i][1] - P[i - 1][1]) * (x - P[i - 1][0]) / (P[i][0] - P[i - 1][0]);
   return P[P.length - 1][1];
 }
+// Size along a limb: eases back to the body's own size at the top and the hand or foot, so it still joins.
+const curve = (part, v) => { const p = PARTS[part].fit; return [[PARTS[part].ease, 1], ...p.map(([s, t], i) => [s + t, v[i]]), [2, 1 + (v[v.length - 1] - 1) * .6]]; };
 
-// Vertices follow their bones by the body's own skin weights, the way the rig itself bends them.
-export function reshape(arm, k) {
-  const f = frames(arm.joints), J = [arm.joints[0]];
-  for (const s of [0, 1]) J.push(mad(J[s], f[s].axis, f[s].length * k.l[s]));
-  const slide = sub(J[2], arm.joints[2]), pos = new Float64Array(arm.pos.length);
-  for (let i = 0; i < arm.weight.length; i++) {
-    const p = [arm.pos[i * 3], arm.pos[i * 3 + 1], arm.pos[i * 3 + 2]], W = arm.weight[i];
-    let o = mad([0, 0, 0], p, 1 - W[0] - W[1] - W[2]);
-    for (const s of [0, 1]) {
-      if (!W[s]) continue;
-      const r = sub(p, f[s].from), h = dot(r, f[s].axis), t = h / f[s].length;
-      const run = t < 0 ? h : t > 1 ? f[s].length * k.l[s] + h - f[s].length : h * k.l[s];
-      let q = mad(J[s], f[s].axis, run);
-      q = mad(q, f[s].side, dot(r, f[s].side) * along(k.w, s, t));
-      q = mad(q, f[s].deep, dot(r, f[s].deep) * along(k.d, s, t));
-      o = mad(o, q, W[s]);
-    }
-    o = mad(o, mad(p, slide, 1), W[2]);
-    pos.set(o, i * 3);
+// Vertices follow their bones by the body's own skin weights, the way the rig itself bends them. The
+// hips stay put; the neck and head ride on the torso, and the limbs move out or in with its width.
+export function reshape(body, c) {
+  const [F] = frames(body.at.torso), k = c.torso, L = F.length, hips = body.at.torso[1];
+  const shoulderAt = Math.max(.02, dot(sub(body.at.arm[0][0], F.from), F.axis) / L), fit = PARTS.torso.fit;
+  const W = [[0, 1], [shoulderAt, k.shoulder], ...fit.map(([, t], i) => [t, k.w[i]])];
+  const D = [[0, 1], ...fit.map((s, i) => [s[1], s[2] ? 1 : k.d[i]])];
+  const trunk = p => {
+    const r = sub(p, F.from), h = dot(r, F.axis), t = h / L, up = h < 0 ? h + L - L * k.l[0] : t > 1 ? h : L - (L - h) * k.l[0];
+    return mad(mad(mad(F.from, F.axis, up), F.side, dot(r, F.side) * line(W, t)), F.deep, dot(r, F.deep) * line(D, t));
+  };
+  const at = { torso: [trunk(body.at.torso[0]), hips], arm: [], leg: [] }, limbs = [];
+  for (const part of ['arm', 'leg']) for (const side of [0, 1]) {
+    const own = body.at[part][side], f = frames(own), q = c[part][side], J = [trunk(own[0])];
+    for (const s of [0, 1]) J.push(mad(J[s], f[s].axis, f[s].length * q.l[s]));
+    at[part][side] = J; limbs.push({ f, q, J, w: curve(part, q.w), d: curve(part, q.d), g: group(part, side, 0), slide: sub(J[2], own[2]) });
   }
-  return { ...arm, pos, joints: J };
+  const lift = sub(at.torso[0], body.at.torso[0]), n = body.pos.length / 3, pos = new Float64Array(n * 3), H = body.held;
+  for (let i = 0; i < n; i++) {
+    const p = [body.pos[i * 3], body.pos[i * 3 + 1], body.pos[i * 3 + 2]], o = i * G;
+    let out = [0, 0, 0], sum = 0; const add = (q, w) => { out = mad(out, q, w); sum += w; };
+    if (H[o + TORSO]) add(trunk(p), H[o + TORSO]);
+    if (H[o + HEAD]) add(mad(p, lift, 1), H[o + HEAD]);
+    for (const b of limbs) {
+      for (const s of [0, 1]) {
+        const w = H[o + b.g + s]; if (!w) continue;
+        const f = b.f[s], r = sub(p, f.from), h = dot(r, f.axis), t = h / f.length, x = s + Math.min(1, Math.max(0, t));
+        const run = t < 0 ? h : t > 1 ? f.length * b.q.l[s] + h - f.length : h * b.q.l[s];
+        add(mad(mad(mad(b.J[s], f.axis, run), f.side, dot(r, f.side) * line(b.w, x)), f.deep, dot(r, f.deep) * line(b.d, x)), w);
+      }
+      if (H[o + b.g + 2]) add(mad(p, b.slide, 1), H[o + b.g + 2]);
+    }
+    pos.set(sum ? mad([0, 0, 0], out, 1 / sum) : p, i * 3);
+  }
+  return { ...body, pos, at };
 }
 
 // Average gap between two readings, in percent, over the stations both of them have.
@@ -266,28 +316,61 @@ export function gap(a, b) {
   for (const k of ['w', 'd']) a[k].forEach((x, i) => { if (x && b[k][i]) { s += Math.abs(x / b[k][i] - 1); n++; } });
   return n ? 100 * s / n : null;
 }
+export const name = (part, [s, t]) => `${PARTS[part].segments[s]} ${Math.round(t * 100)}%`;
 
-// Adjust, measure, repeat until it stops improving. Limits keep a bad tap from making a broken arm;
-// any control that hits one is listed in `limited`.
-export function fit(arm, target, { rounds = 25, min = .5, max = 2 } = {}) {
-  let k = neutral(), best = null; const history = [];
-  const own = frames(arm.joints).map(f => f.length), hold = x => Math.min(max, Math.max(min, x));
-  k.l = own.map((l, s) => hold(target.lengths[s] / l));
-  for (let r = 0; r < rounds; r++) {
-    const mesh = reshape(arm, k), now = readSurface(mesh, mesh.joints), g = gap(now, target);
-    if (g === null) throw new Error('No usable measurements in this reference.');
-    history.push(g);
-    if (!best || g < best.gap - 1e-4) best = { k, gap: g, mesh }; else break;
-    const next = { l: k.l, w: [], d: [] };
-    for (const c of ['w', 'd']) next[c] = k[c].map((x, i) => now[c][i] && target[c][i] ? hold(x * target[c][i] / now[c][i]) : x);
-    k = next;
+// Adjust, measure, repeat until it stops improving. `controls` are what other parts are already set to;
+// a new set comes back with this part changed, on both sides for an arm or a leg. Limits keep a bad tap
+// from making a broken body: any control that hits one is listed in `limited`.
+export function fit(body, controls, part, target, { rounds = 25, min = .5, max = 2 } = {}) {
+  const P = PARTS[part], hold = x => Math.min(max, Math.max(min, x)), limited = new Set(), missing = new Set();
+  const what = (i, c) => `${name(part, P.fit[i])} ${c === 'w' ? 'width' : 'depth'}`, hit = x => x === min || x === max;
+  if (!['w', 'd'].some(c => target[c].some(Boolean))) throw new Error('No usable measurements in this reference.');
+  const sides = part === 'torso' ? [0] : [0, 1], near = sides.map(q => only(body, part, q, .02));
+  let result = controls, took = 0;
+  const get = q => part === 'torso' ? result.torso : result[part][q], put1 = (q, k) => part === 'torso' ? { ...result, torso: k } : { ...result, [part]: result[part].map((x, i) => i === q ? k : x) };
+  const read = (q, c) => readBody(reshape(near[q], c), part, q);
+  for (const q of sides) {
+    const k = { ...ones(part), l: frames(jointsOf(body, part, q)).map((f, s) => hold(target.lengths[s] / f.length)) };
+    if (part === 'torso') k.shoulder = target.shoulder ? hold(target.shoulder / readBody(body, 'torso').shoulder) : 1;
+    result = put1(q, k);
   }
-  const limited = [];
-  best.k.l.forEach((x, s) => { if (x === min || x === max) limited.push(s ? 'forearm length' : 'upper arm length'); });
-  for (const c of ['w', 'd']) best.k[c].forEach((x, i) => { if (x === min || x === max) limited.push(`${name(FIT[i])} ${c === 'w' ? 'width' : 'depth'}`); });
-  const missing = FIT.flatMap((s, i) => ['w', 'd'].filter(c => !target[c][i]).map(c => `${name(s)} ${c === 'w' ? 'width' : 'depth'}`));
-  const last = readSurface(best.mesh, best.mesh.joints);   // a control nobody could check is not a match
-  for (const c of ['w', 'd']) last[c].forEach((x, i) => { if (!x && target[c][i]) missing.push(`${name(FIT[i])} ${c === 'w' ? 'width' : 'depth'}`); });
-  return { ...best, rounds: history.length, history, limited, missing };
+  // the inner thighs are partly held by the other leg's bone, so doing one leg nudges the other: take
+  // turns until neither moves
+  for (let turn = 0; turn < (sides.length > 1 ? 4 : 1); turn++) {
+    let moved = 0;
+    for (const q of sides) {
+      let k = get(q), best = null; const before = k;
+      for (let r = 0; r < rounds; r++) {
+        const now = read(q, put1(q, k)), g = gap(now, target); took = Math.max(took, r + 1);
+        if (g === null) throw new Error('No usable measurements in this reference.');
+        if (!best || g < best.gap - 1e-3) best = { k, gap: g }; else break;
+        const next = { ...k };
+        for (const c of ['w', 'd']) next[c] = k[c].map((x, i) => now[c][i] && target[c][i] ? hold(x * target[c][i] / now[c][i]) : x);
+        k = next;
+      }
+      for (const c of ['w', 'd']) best.k[c].forEach((x, i) => { moved = Math.max(moved, Math.abs(x - before[c][i])); });
+      result = put1(q, best.k);
+    }
+    if (moved < 1e-3) break;
+  }
+  let worst = 0;
+  for (const q of sides) {
+    const k = get(q), now = read(q, result); worst = Math.max(worst, gap(now, target));
+    k.l.forEach((x, s) => { if (hit(x)) limited.add(`${P.segments[s]} length`); });
+    if (hit(k.shoulder)) limited.add('shoulder width');
+    // a control nobody could check is not a match, so it is reported too
+    for (const c of ['w', 'd']) k[c].forEach((x, i) => { if (hit(x)) limited.add(what(i, c)); if (!(c === 'd' && P.fit[i][2]) && (!target[c][i] || !now[c][i])) missing.add(what(i, c)); });
+  }
+  return { controls: result, gap: worst, rounds: took, limited: [...limited], missing: [...missing] };
 }
-export const name = ([s, t]) => `${s ? 'forearm' : 'upper arm'} ${Math.round(t * 100)}%`;
+
+// ---------- made-up references ----------
+// One lab body as a flat drawing, posed the way the page asks for: for the example button and the tests.
+// Returns { pts: [[x, y]], tri, joints } in metres, y down.
+export function drawing(body, part, view) {
+  const m = part === 'arm' ? only(body, 'arm', 0, .02) : view === 'side' ? only(body, 'torso') : body;   // side-on, the arms are held out of the way
+  const [F] = frames(jointsOf(body, 'arm', 0)), flat = p => view === 'front' ? [p[0], -p[1]] : part === 'arm' ? [dot(p, F.deep), dot(p, F.axis)] : [p[2], -p[1]];
+  const pts = []; for (let i = 0; i < m.pos.length; i += 3) pts.push(flat(m.pos.subarray(i, i + 3)));
+  const j = [...jointsOf(body, part, 0)]; if (part === 'torso' && view === 'front') j.push(body.at.arm[0][0]);
+  return { pts, tri: m.tri, joints: j.map(flat) };
+}
