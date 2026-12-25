@@ -71,6 +71,65 @@ function truth(g, height) {
   } finally { rmSync(dir, { recursive: true }); }
 }
 
+// ---------- a model that already has a skeleton, clothes, a face ----------
+{
+  // the many names bones go by
+  const FINGERS = ['thumb', 'index', 'middle', 'ring', 'pinky'], cap = x => x[0].toUpperCase() + x.slice(1), chain = (...a) => a.map((n, i) => [n, i ? a[i - 1] : null]);
+  const kinds = {
+    Mixamo: [...chain(...['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head'].map(n => `mixamorig:${n}`)), ...['Left', 'Right'].flatMap(s => { const m = n => `mixamorig:${s}${n}`; return [[m('Shoulder'), 'mixamorig:Spine2'], [m('Arm'), m('Shoulder')], [m('ForeArm'), m('Arm')], [m('Hand'), m('ForeArm')], [m('UpLeg'), 'mixamorig:Hips'], [m('Leg'), m('UpLeg')], [m('Foot'), m('Leg')], [m('ToeBase'), m('Foot')], ...FINGERS.map(f => [m(`Hand${cap(f)}1`), m('Hand')])]; })],
+    Unreal: [...chain('root', 'pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head'), ...['l', 'r'].flatMap(s => [[`clavicle_${s}`, 'spine_03'], [`upperarm_${s}`, `clavicle_${s}`], [`upperarm_twist_01_${s}`, `upperarm_${s}`], [`lowerarm_${s}`, `upperarm_${s}`], [`hand_${s}`, `lowerarm_${s}`], [`thigh_${s}`, 'pelvis'], [`calf_${s}`, `thigh_${s}`], [`foot_${s}`, `calf_${s}`], [`ball_${s}`, `foot_${s}`], ...FINGERS.map(f => [`${f}_01_${s}`, `hand_${s}`])])],
+    Blender: [...chain('hips', 'spine', 'chest', 'neck', 'head'), ...['L', 'R'].flatMap(s => [[`shoulder.${s}`, 'chest'], [`upper_arm.${s}`, `shoulder.${s}`], [`forearm.${s}`, `upper_arm.${s}`], [`hand.${s}`, `forearm.${s}`], [`thigh.${s}`, 'hips'], [`shin.${s}`, `thigh.${s}`], [`foot.${s}`, `shin.${s}`], [`toe.${s}`, `foot.${s}`], ...FINGERS.map(f => [`${f}.01.${s}`, `hand.${s}`])])],
+    VRM: [...chain('J_Bip_C_Hips', 'J_Bip_C_Spine', 'J_Bip_C_Chest', 'J_Bip_C_UpperChest', 'J_Bip_C_Neck', 'J_Bip_C_Head'), ...['L', 'R'].flatMap(s => { const m = n => `J_Bip_${s}_${n}`; return [[m('Shoulder'), 'J_Bip_C_UpperChest'], [m('UpperArm'), m('Shoulder')], [m('LowerArm'), m('UpperArm')], [m('Hand'), m('LowerArm')], [m('UpperLeg'), 'J_Bip_C_Hips'], [m('LowerLeg'), m('UpperLeg')], [m('Foot'), m('LowerLeg')], [m('ToeBase'), m('Foot')], ...['Thumb', 'Index', 'Middle', 'Ring', 'Little'].map(f => [m(f + '1'), m('Hand')])]; })],
+  };
+  for (const [kind, list] of Object.entries(kinds)) {
+    const names = list.map(x => x[0]), got = C.labNames(names, list.map(x => x[1] === null ? -1 : names.indexOf(x[1]))), need = ['Hips', 'neck', 'Head', 'Spine', ...['Left', 'Right'].flatMap(s => ['Shoulder', 'Arm', 'ForeArm', 'Hand', 'UpLeg', 'Leg', 'Foot', 'ToeBase', 'HandThumb1', 'HandIndex1', 'HandMiddle1', 'HandRing1', 'HandPinky1'].map(n => s + n))], gone = need.filter(n => !got.includes(n));
+    const crossed = names.filter((n, i) => got[i] && /^(Left|Right)/.test(got[i]) && /^R/.test(got[i]) !== /Right|_r$|\.R$|_R_/.test(n));
+    check(`${kind} bone names are understood`, !gone.length && !crossed.length, [...gone, ...crossed].join(' '));
+  }
+  check('a skeleton that is not a person is left alone', C.labNames(['root', 'tail1', 'tail2'], [-1, 0, 1]).every(x => x === null));
+
+  // Adrian's own rig has fingers. Give his bones Mixamo's names, lay him down and make him 100 times too big.
+  const edit = (u8, act) => { const v = new DataView(buf(u8)), n = v.getUint32(12, true), g = JSON.parse(new TextDecoder().decode(u8.subarray(20, 20 + n))), extra = act(g, u8.length - 28 - n) || new Uint8Array(0); g.buffers[0].byteLength = u8.length - 28 - n + extra.length; const t = Buffer.from(JSON.stringify(g)), j = Buffer.concat([t, Buffer.alloc((4 - t.length % 4) % 4, 32)]), h = Buffer.alloc(20), b = Buffer.alloc(8), body = Buffer.concat([u8.subarray(28 + n), extra]); [0x46546c67, 2, 28 + j.length + body.length, j.length, 0x4e4f534a].forEach((x, i) => h.writeUInt32LE(x, i * 4)); b.writeUInt32LE(body.length, 0); b.writeUInt32LE(0x004e4942, 4); return new Uint8Array(Buffer.concat([h, j, b, body])); };
+  const bytes = f => new Uint8Array(readFileSync(`${ROOT}/assets/bodies/${f}.glb`)), S2 = { Spine02: 'Spine', Spine01: 'Spine1', Spine: 'Spine2', neck: 'Neck' };
+  const lying = edit(bytes('adult-base-02/mobile'), g => { for (const i of g.skins[0].joints) g.nodes[i].name = `mixamorig:${S2[g.nodes[i].name] || g.nodes[i].name}`; g.nodes.push({ name: 'World', rotation: [-Math.SQRT1_2, 0, 0, Math.SQRT1_2], scale: [100, 100, 100], children: g.scenes[g.scene || 0].nodes }); g.scenes[g.scene || 0].nodes = [g.nodes.length - 1]; });
+  const plain = file('adult-base-02'), a = M.readGlb(buf(lying), { all: true }), S = C.ownSkeleton(a); check('a model with a skeleton is recognised, fingers too (his rig has four a hand)', !!S && S.fingers === 8, S ? `${S.fingers} fingers` : 'not found');
+  const m = C.stand(a, { height: 1.7, ...C.upright(S) }), glb = C.writeGlb(a, C.rigOwn(T, m, S), { name: 'own' }), g = M.readGlb(buf(glb), { all: true }), way = (J, p, q) => { const d = J[q].map((x, i) => x - J[p][i]), l = Math.hypot(...d); return d.map(x => x / l); };
+  const PAIRS = [['LeftArm', 'LeftForeArm'], ['RightForeArm', 'RightHand'], ['LeftUpLeg', 'LeftLeg'], ['RightLeg', 'RightFoot']];
+  check('own skeleton: stands up by itself, the way Marco stands', PAIRS.every(([p, q]) => dist(way(g.joints, p, q), way(T.J, p, q)) < 1e-3));
+  const h = J => { let lo = 1e9, hi = -1e9; for (let i = 1; i < J.length; i += 3) { lo = Math.min(lo, J[i]); hi = Math.max(hi, J[i]); } return hi - lo; }, k = 1.7 / h(plain.pos);
+  check('own skeleton: every bone kept, limbs the same length', g.names.length === a.names.length && PAIRS.every(([p, q]) => Math.abs(dist(g.joints[p], g.joints[q]) - k * dist(plain.joints[p], plain.joints[q])) < 1e-3), `${g.names.length} of ${a.names.length} bones`);
+  const tips = g.names.map((n, i) => [n, i]).filter(([n]) => /Hand(Thumb|Index|Middle|Ring|Pinky)[12]$/.test(n)), skins = x => tips.filter(([n]) => { const i = x.names.indexOf(n); return x.who.some((w, c) => w === i && x.amt[c] > .5); }).length, held = skins(g); check('own skeleton: fingers still hold their own skin', tips.length === 16 && held === skins(plain), `${held}, before ${skins(plain)}`);
+  const s = stretch(g), was = stretch(plain); check('own skeleton: bends as cleanly as it did', s < was * 1.1, `${s.toFixed(1)} mm, before ${was.toFixed(1)} mm`);
+
+  // the usual download: a skeleton saved with the arms straight out
+  {
+    const src = C.mannequin(), up = C.stand(src, { height: 1.78 }), K = truth({ pos: src.pos, joints: src.known }, 1.78), c = C.rig(T, up, K), mid = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t), hips = mid(K.LeftUpLeg, K.RightUpLeg, .5), at = {};
+    for (const b of c.bones) { const n = b.name, s = /^(Left|Right)/.exec(n)?.[0], sp = ['Spine02', 'Spine01', 'Spine'].indexOf(n); at[n] = K[n] || (n === 'Hips' ? hips : sp >= 0 ? mid(hips, K.neck, (sp + 1) / 4) : n === 'Head' ? mid(hips, K.neck, 1.15) : n === s + 'Shoulder' ? mid(K.neck, K[s + 'Arm'], .3) : at[b.up].map((x, i) => x + (i === 1 ? .02 : 0))); }
+    const tee = M.readGlb(buf(C.writeGlb(src, { ...c, pos: up.pos, bones: c.bones.map(b => ({ name: b.name, up: b.up, at: at[b.name], turn: [1, 0, 0, 0, 1, 0, 0, 0, 1] })) }, { name: 't' })), { all: true }), s = C.ownSkeleton(tee), got = M.readGlb(buf(C.writeGlb(tee, C.rigOwn(T, C.stand(tee, { height: 1.78, ...C.upright(s) }), s), { name: 't' })));
+    check('own skeleton, arms straight out: ends up standing like Marco', Math.abs(way(tee.joints, 'LeftArm', 'LeftForeArm')[0]) > .95 && PAIRS.every(([p, q]) => dist(way(got.joints, p, q), way(T.J, p, q)) < 1e-3), `${stretch(got).toFixed(1)} mm`);
+    check('own skeleton, arms straight out: bends without tearing', stretch(got) < 30);
+  }
+
+  // Marco's face file (its bones are in centimetres), plus loose glasses hanging from his head and a coat with no bones at all
+  const dressed = edit(bytes('adult-base-01/mobile-face'), (g, size) => {
+    const src = M.readGlb(buf(bytes('adult-base-01/mobile-face'))), H = src.joints.Head, box = new Float32Array([0, 0, 0, .001, 0, 0, 0, .001, 0]), coat = new Float32Array(src.pos.length); for (let i = 0; i < coat.length; i++) coat[i] = src.pos[i]; const raw = new Uint8Array(box.byteLength + coat.byteLength + src.tri.byteLength); raw.set(new Uint8Array(box.buffer)); raw.set(new Uint8Array(coat.buffer), 36); raw.set(new Uint8Array(src.tri.buffer, src.tri.byteOffset, src.tri.byteLength), 36 + coat.byteLength);
+    const bv = g.bufferViews.push({ buffer: 0, byteOffset: size, byteLength: 36 }, { buffer: 0, byteOffset: size + 36, byteLength: coat.byteLength }, { buffer: 0, byteOffset: size + 36 + coat.byteLength, byteLength: src.tri.byteLength }) - 3, ac = g.accessors.push({ bufferView: bv, componentType: 5126, count: 3, type: 'VEC3' }, { bufferView: bv + 1, componentType: 5126, count: coat.length / 3, type: 'VEC3' }, { bufferView: bv + 2, componentType: 5125, count: src.tri.length, type: 'SCALAR' }) - 3;
+    const ms = g.meshes.push({ primitives: [{ attributes: { POSITION: ac } }] }, { primitives: [{ attributes: { POSITION: ac + 1 }, indices: ac + 2 }] }) - 2, nd = g.nodes.push({ name: 'Glasses', mesh: ms }, { name: 'Coat', mesh: ms + 1 }) - 2, head = g.nodes.findIndex(n => n.name === 'Head'); (g.nodes[head].children ||= []).push(nd); g.scenes[g.scene || 0].nodes.push(nd + 1); return raw;
+  });
+  if (process.env.KEEP) { writeFileSync(`${process.env.KEEP}/dressed.glb`, dressed); writeFileSync(`${process.env.KEEP}/lying.glb`, lying); }
+  const d = M.readGlb(buf(dressed), { all: true }), D = C.ownSkeleton(d), dm = C.stand(d, { height: 1.8, ...C.upright(D) }), out = C.writeGlb(d, C.rigOwn(T, dm, D), { name: 'dressed' }), e = M.readGlb(buf(out), { all: true }), part = n => e.parts.find(p => p.name === n);
+  check('clothes: every piece stays a piece of its own, by name', e.parts.length === d.parts.length && !!part('Coat') && !!part('Glasses'), e.parts.map(p => p.name).join(', '));
+  const G = part('Glasses'), hd = e.names.indexOf('Head'); check('clothes: glasses hang from the head', [0, 1, 2].every(i => e.who[(G.base + i) * 4] === hd && e.amt[(G.base + i) * 4] === 1));
+  const co = part('Coat'); let odd = 0; for (let i = co.base; i < co.base + co.count; i++) if (Math.abs(e.amt[i * 4] + e.amt[i * 4 + 1] + e.amt[i * 4 + 2] + e.amt[i * 4 + 3] - 1) > 1e-3) odd++;
+  const arm = ['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg'].every(n => { const b = e.names.indexOf(n); for (let i = co.base * 4; i < (co.base + co.count) * 4; i++) if (e.who[i] === b && e.amt[i] > .5) return true; return false; }); check('clothes: a coat with no bones gets the body\'s, sleeves and all', !odd && arm, `${odd} loose points`);
+  const f0 = d.parts.find(p => p.morph.length), f1 = e.parts.find(p => p.morph.length), sc = dm.height / h(d.pos); let off = 0, big = 0; f0.morph.forEach((x, i) => x.by.forEach((v, j) => { off = Math.max(off, Math.abs(f1.morph[i].by[j] - v * sc)); big = Math.max(big, Math.abs(v * sc)); }));
+  check('face: every shape is kept, by name, and moves the same', f1.morph.length === f0.morph.length && f0.morph.every((x, i) => x.name === f1.morph[i].name) && big > .003 && off < big * .05, `${f1.morph.length} shapes, off by ${(off * 1000).toFixed(2)} mm of ${(big * 1000).toFixed(0)}`);
+  const again = M.readGlb(buf(C.rename(out, 'b')), { all: true }); check('face: still there after renaming', again.parts.find(p => p.morph.length)?.morph.length === f0.morph.length);
+  const mt = C.writeGlb(e, C.fromMatch(e, M.bodyOf(e, 'x'), M.neutral()), { name: 'c' }), mm = M.readGlb(buf(mt), { all: true }); check('match: pieces and face survive a save from the Match page', mm.parts.length === e.parts.length && mm.parts.find(p => p.morph.length)?.morph.length === f0.morph.length);
+  // the same model without using its bones: pieces and face shapes must survive that road too
+  const r = C.rig(T, dm, C.ownPoints(D, dm)), z = M.readGlb(buf(C.writeGlb(d, r, { name: 'n' })), { all: true }); check('dots instead of its own bones keeps pieces and face too', z.parts.length === d.parts.length && z.parts.find(p => p.morph.length)?.morph.length === f0.morph.length);
+}
+
 // ---------- the lab's own bodies, with their skeletons taken away ----------
 // Tariq's elbow bones sit by his wrists, so his own joints are no answer key. Tommy's hands touch his thighs.
 for (const id of ['dante', 'adult-base-02', 'cole', 'rodin', 'tommy']) {

@@ -235,7 +235,7 @@ async function keep() {
   if (busy) return; const id = $('body').value, name = $('charName').value.trim() || `${BODIES.find(b => b[0] === id)[1]} matched`; busy = true; refresh(); say('Saving it as a character…'); let end;
   try {
     const [C, mine, r] = await Promise.all([import('./character.mjs'), import('./my-characters.mjs'), fetch(`../assets/bodies/${id}/mobile.glb`)]); if (!r.ok) throw new Error(`file not found (${r.status})`);
-    const glb = M.readGlb(await r.arrayBuffer()), out = C.writeGlb(glb, C.fromMatch(glb, body, controls), { name, source: 'match' });
+    const glb = M.readGlb(await r.arrayBuffer(), { all: true }), out = C.writeGlb(glb, C.fromMatch(glb, body, controls), { name, source: 'match' });
     const c = await mine.saveMine({ ...C.about(out), glb: out }); saved = null; listOwn(); findMine(); end = `${c.name} is saved. Open it from the New character or Bodies page.`;
   } catch (e) { end = `Could not save it: ${e.message}`; }
   busy = false; refresh(); say(end);

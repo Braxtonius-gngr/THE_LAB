@@ -91,5 +91,8 @@ python3 -m http.server 8765     # repo root
 - How: guess 13 joints from the front outline (the owner can drag them), pose Marco's skin to those joints, copy weights from the nearest skin facing the same way, then straighten everything to Marco's stance. The animation packs were made on his rig, so every clip then plays as it is.
 - Saved characters live in the browser (IndexedDB, [`lab/my-characters.mjs`](lab/my-characters.mjs)), on that device only. They show on the Bodies page and in Match's "from the lab" list. The downloaded file opens on any device.
 - To add one to the repo for good: `node tools/character/add.mjs <file.character.glb>`. This repo is public, so never do that with a real person's likeness without their yes.
-- A new character has no clothes (garments are fitted per body), no moving face or fingers, no anatomy, and no mind: it can't live in the world pages yet.
-- Test: `node tools/character/test.mjs` (about 20 s, no installs). Not tried yet: a real scan or a real wish model.
+- What the model brings is kept: separate pieces (clothes, hair, glasses; each can be switched off), face shapes, and its own skeleton with fingers. `labNames` reads Mixamo, Unreal, Blender and VRM bone names; a skeleton it can't read falls back to the dots. Loose pieces follow the bone they hang from, or copy Marco's skin.
+- Face shapes named the ARKit way (`eyeBlinkLeft`) or by our own contract are driven by `world/face.mjs`, so he blinks. Other names are kept and move only by the slider.
+- What it doesn't bring is not made up: no garments, face shapes or finger bones are added. A new character has no mind, so it can't live in the world pages yet.
+- Clothes modelled as one piece with the body can't be taken off, and there may be no body under separate ones.
+- Test: `node tools/character/test.mjs` (about 30 s, no installs). Not tried yet: a real scan, a real wish model, or a real rigged download.

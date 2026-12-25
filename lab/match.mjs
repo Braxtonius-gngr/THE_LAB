@@ -53,23 +53,28 @@ const put = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + 
 // GLB -> { pos, tri, joints: {name: [x,y,z]}, names, who, amt } (who/amt: four bones per vertex), posed as the file stands.
 // Also what lab/character.mjs needs to write the model out again: the file's own description, its data, each
 // piece's place in pos, and every node's full transform (`world`, by name).
-export function readGlb(buffer) {
+// all: also keep what only a new character needs, each vertex's normal and its face shapes (`morph`, per piece).
+export function readGlb(buffer, { all = false } = {}) {
   const v = new DataView(buffer);
   if (buffer.byteLength < 20 || v.getUint32(0, true) !== 0x46546c67) throw new Error('This is not a GLB file.');
   const jl = v.getUint32(12, true), g = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jl))), bin = 28 + jl;
   const packed = (g.extensionsRequired || []).filter(e => /draco|meshopt/i.test(e));
   if (packed.length) throw new Error('This GLB is compressed. Export it again without compression.');
+  const raw = (view, from, count, n, type, normalized) => {
+    const bv = g.bufferViews[view], [sz, get, max] = COMP[type], step = bv.byteStride || sz * n, at = bin + (bv.byteOffset || 0) + (from || 0), out = new Float64Array(count * n);
+    for (let k = 0; k < count; k++) for (let c = 0; c < n; c++) out[k * n + c] = v[get](at + k * step + c * sz, true) / (normalized ? max : 1);
+    return out;
+  };
   const read = i => {
-    const a = g.accessors[i], bv = g.bufferViews[a.bufferView], n = SIZE[a.type], [sz, get, max] = COMP[a.componentType];
-    const step = bv.byteStride || sz * n, at = bin + (bv.byteOffset || 0) + (a.byteOffset || 0), out = new Float64Array(a.count * n);
-    for (let k = 0; k < a.count; k++) for (let c = 0; c < n; c++) out[k * n + c] = v[get](at + k * step + c * sz, true) / (a.normalized ? max : 1);
+    const a = g.accessors[i], n = SIZE[a.type], out = a.bufferView === undefined ? new Float64Array(a.count * n) : raw(a.bufferView, a.byteOffset, a.count, n, a.componentType, a.normalized), p = a.sparse;
+    if (p) { const at = raw(p.indices.bufferView, p.indices.byteOffset, p.count, 1, p.indices.componentType), x = raw(p.values.bufferView, p.values.byteOffset, p.count, n, a.componentType, a.normalized); at.forEach((k, j) => { for (let c = 0; c < n; c++) out[k * n + c] = x[j * n + c]; }); }
     return out;
   };
   const world = [], joints = {};
   const walk = (i, up) => { world[i] = mul(up, local(g.nodes[i])); (g.nodes[i].children || []).forEach(c => walk(c, world[i])); };
   (g.scenes[g.scene || 0].nodes).forEach(i => walk(i, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
   g.nodes.forEach((n, i) => { if (n.name && world[i]) joints[n.name] = world[i].slice(12, 15); });
-  const pos = [], tri = [], who = [], amt = [], names = [], parts = [];
+  const pos = [], tri = [], who = [], amt = [], names = [], jointAt = [], parts = [], normal = [];
   g.nodes.forEach((n, i) => {
     if (n.mesh === undefined || !world[i]) return;
     const skin = n.skin === undefined ? null : g.skins[n.skin];
@@ -77,7 +82,7 @@ export function readGlb(buffer) {
     if (skin) {
       const ibm = read(skin.inverseBindMatrices);
       mats = skin.joints.map((j, k) => mul(world[j], ibm.subarray(k * 16, k * 16 + 16)));
-      jn = skin.joints.map(j => { const nm = g.nodes[j].name; let x = names.indexOf(nm); if (x < 0) x = names.push(nm) - 1; return x; });
+      jn = skin.joints.map(j => { let x = jointAt.indexOf(j); if (x < 0) { x = jointAt.push(j) - 1; names.push(g.nodes[j].name); } return x; });
     }
     for (const p of g.meshes[n.mesh].primitives) {
       if (p.mode !== undefined && p.mode !== 4) continue;
@@ -94,13 +99,23 @@ export function readGlb(buffer) {
         } else { q = put(world[i], P[k * 3], P[k * 3 + 1], P[k * 3 + 2]); who.push(0, 0, 0, 0); amt.push(0, 0, 0, 0); }
         pos.push(q[0], q[1], q[2]);
       }
+      const piece = { node: i };
+      if (all) {
+        // a direction turns with its vertex but doesn't travel with it
+        const lean = (A, k) => { const d = [A[k * 3], A[k * 3 + 1], A[k * 3 + 2]], by = m => sub(put(m, ...d), put(m, 0, 0, 0)); if (!d[0] && !d[1] && !d[2]) return d; if (!skin) return by(world[i]); let q = [0, 0, 0]; for (let c = 0; c < 4; c++) if (W[k * 4 + c]) q = mad(q, by(mats[J[k * 4 + c]]), W[k * 4 + c]); return q; };
+        const turned = A => { const o = new Float32Array(count * 3); for (let k = 0; k < count; k++) o.set(lean(A, k), k * 3); return o; };
+        if (p.attributes.NORMAL !== undefined) for (const x of turned(read(p.attributes.NORMAL))) normal.push(x); else for (let k = 0; k < count * 3; k++) normal.push(0);
+        const called = g.meshes[n.mesh].extras?.targetNames || [];
+        piece.morph = (p.targets || []).flatMap((t, k) => t.POSITION === undefined ? [] : [{ name: String(called[k] ?? `shape ${k + 1}`), by: turned(read(t.POSITION)) }]);
+        const many = g.meshes[n.mesh].primitives.length > 1, own = n.name || g.meshes[n.mesh].name; piece.name = String((many && g.materials?.[p.material]?.name) || own || 'Piece');
+      }
       if (p.indices === undefined) for (let k = 0; k < count; k++) tri.push(base + k);
       else for (const k of read(p.indices)) tri.push(base + k);
-      parts.push({ base, count, first, last: tri.length, attributes: p.attributes, material: p.material });
+      parts.push({ base, count, first, last: tri.length, attributes: p.attributes, material: p.material, ...piece });
     }
   });
   if (!tri.length) throw new Error('No surface found in this file.');
-  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), joints, names, who, amt, parts, json: g, data: new Uint8Array(buffer, bin), read, world: Object.fromEntries(g.nodes.map((n, i) => [n.name, world[i]]).filter(x => x[0] && x[1])), up: Object.fromEntries(g.nodes.flatMap(n => (n.children || []).map(c => [g.nodes[c].name, n.name]))) };
+  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), joints, names, who, amt, parts, normal, jointAt, worldAt: world, json: g, data: new Uint8Array(buffer, bin), read, world: Object.fromEntries(g.nodes.map((n, i) => [n.name, world[i]]).filter(x => x[0] && x[1])), up: Object.fromEntries(g.nodes.flatMap(n => (n.children || []).map(c => [g.nodes[c].name, n.name]))) };
 }
 
 export function readObj(text) {
