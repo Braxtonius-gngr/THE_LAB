@@ -1,0 +1,360 @@
+// Turn a plain 3D model (a scan, a finished wish, any upload) into a lab character: find its joints, give it
+// the lab's skeleton, tie its skin to the bones, stand it in the lab's pose, and write a GLB. No DOM and no
+// Three.js, so tools/character/test.mjs runs the same code as lab/character.html.
+//
+// The skeleton and the way skin follows it come from Marco (the template): the animation packs were made on
+// his rig, so a character with his bones, resting in his stance, plays every clip as it is.
+import { reshape, SIZE } from './match.mjs';
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mad = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const unit = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const mix = (a, b, t) => mad(a, sub(b, a), t);
+// 3 x 3 rotations, by column
+const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const rot = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
+const flip = m => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+const times = (a, b) => [0, 3, 6].flatMap(c => rot(a, [b[c], b[c + 1], b[c + 2]]));
+// the shortest turn that takes direction a onto direction b
+function turn(a, b) {
+  a = unit(a); b = unit(b); const v = cross(a, b), c = dot(a, b);
+  if (c < -.9999) { const n = unit(cross(a, Math.abs(a[0]) < .9 ? [1, 0, 0] : [0, 1, 0])); return [0, 1, 2].flatMap(j => [0, 1, 2].map(i => 2 * n[i] * n[j] - (i === j ? 1 : 0))); }
+  const k = 1 / (1 + c), [x, y, z] = v;
+  return [c + k * x * x, k * x * y + z, k * x * z - y, k * x * y - z, c + k * y * y, k * y * z + x, k * x * z + y, k * y * z - x, c + k * z * z];
+}
+function quat(m) {
+  const [a, b, c, d, e, f, g, h, i] = m, t = a + e + i; let q;
+  if (t > 0) { const s = 2 * Math.sqrt(t + 1); q = [(f - h) / s, (g - c) / s, (b - d) / s, s / 4]; }
+  else if (a > e && a > i) { const s = 2 * Math.sqrt(1 + a - e - i); q = [s / 4, (d + b) / s, (g + c) / s, (f - h) / s]; }
+  else if (e > i) { const s = 2 * Math.sqrt(1 + e - a - i); q = [(d + b) / s, s / 4, (h + f) / s, (g - c) / s]; }
+  else { const s = 2 * Math.sqrt(1 + i - a - e); q = [(g + c) / s, (h + f) / s, s / 4, (b - d) / s]; }
+  const l = Math.hypot(...q); return q.map(x => x / l);
+}
+const at = (P, i) => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+
+// ---------- standing the model up ----------
+// Models come in any size and may lie down or face away. quarter: turns to the left; tip: quarter turns
+// forward. Afterwards: metres, feet on the floor, centred, facing +z (so its left hand is at +x).
+export function stand(mesh, { height = 1.8, quarter = 0, tip = 0 } = {}) {
+  const n = mesh.pos.length / 3, pos = new Float64Array(n * 3), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  const c = [1, 0, -1, 0], a = c[tip & 3], b = c[(tip + 3) & 3], d = c[quarter & 3], e = c[(quarter + 3) & 3];
+  const R = times([d, 0, -e, 0, 1, 0, e, 0, d], [1, 0, 0, 0, a, b, 0, -b, a]);
+  for (let i = 0; i < n; i++) { const p = rot(R, at(mesh.pos, i)); pos.set(p, i * 3); for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); } }
+  const s = height / ((hi[1] - lo[1]) || 1), mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
+  for (let i = 0; i < n * 3; i++) pos[i] = (pos[i] - mid[i % 3]) * s;
+  return { ...mesh, pos, height, turned: R };
+}
+
+// ---------- finding the joints ----------
+export const POINTS = ['neck', ...['Left', 'Right'].flatMap(s => ['Arm', 'ForeArm', 'Hand', 'UpLeg', 'Leg', 'Foot'].map(b => s + b))];
+export const LABEL = { neck: 'base of the neck', Arm: 'shoulder', ForeArm: 'elbow', Hand: 'wrist', UpLeg: 'hip', Leg: 'knee', Foot: 'ankle' };
+
+// The model seen from the front, as a grid: how near and how far its surface is behind every square.
+export function outline(mesh, rows = 240) {
+  const { pos, tri, height } = mesh, s = height / rows; let half = 0;
+  for (let i = 0; i < pos.length; i += 3) half = Math.max(half, Math.abs(pos[i]));
+  const side = Math.ceil(half / s) + 2, cols = side * 2 + 1, h = rows + 3, near = new Float32Array(cols * h).fill(-1e9), far = new Float32Array(cols * h).fill(1e9);
+  const mark = (x, y, z) => { const c = Math.round(x / s) + side, r = Math.round(y / s) + 1; if (c < 0 || c >= cols || r < 0 || r >= h) return; const k = r * cols + c; if (z > near[k]) near[k] = z; if (z < far[k]) far[k] = z; };
+  for (let t = 0; t < tri.length; t += 3) {
+    const a = at(pos, tri[t]), b = at(pos, tri[t + 1]), c = at(pos, tri[t + 2]);
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[0] - c[0]), Math.abs(a[1] - c[1]), Math.abs(b[0] - c[0]), Math.abs(b[1] - c[1])) / s * 1.5));
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) { const u = i / n, v = j / n, w = 1 - u - v; mark(a[0] * w + b[0] * u + c[0] * v, a[1] * w + b[1] * u + c[1] * v, a[2] * w + b[2] * u + c[2] * v); }
+  }
+  return { near, far, cols, rows: h, side, s, height };
+}
+const full = (o, c, r) => c >= 0 && c < o.cols && r >= 0 && r < o.rows && o.near[r * o.cols + c] > -1e8;
+// A spot in the front view -> a point in the middle of the body there (or of the nearest bit of body).
+export function inside(o, x, y) {
+  const c = Math.round(x / o.s) + o.side, r = Math.round(y / o.s) + 1; let best = null;
+  for (let q = 0; q < 30 && !best; q++) for (let i = -q; i <= q; i++) for (let j = -q; j <= q; j++) {
+    if (Math.max(Math.abs(i), Math.abs(j)) !== q || !full(o, c + i, r + j)) continue;
+    const d = Math.hypot(i, j); if (!best || d < best.d) { const k = (r + j) * o.cols + c + i; best = { d, z: (o.near[k] + o.far[k]) / 2 }; }
+  }
+  return [x, y, best ? best.z : 0];
+}
+
+// A first guess, from the front view alone. Arms are found by walking through the silhouette from the
+// chest: the furthest square on each side is a fingertip, and squares equally far from that fingertip
+// form a band across the arm, whose middle is on the bone. Works for arms down or straight out, as
+// long as daylight shows between hand and hip. `sure` lists what it could not find and had to assume.
+export function guess(o) {
+  const { cols, rows, side, s, height: H } = o, P = {}, assumed = new Set(), row = y => Math.round(y / s) + 1, X = c => (c - side) * s, Y = r => (r - 1) * s;
+  const run = (c, r) => { let a = c, b = c; while (full(o, a - 1, r)) a--; while (full(o, b + 1, r)) b++; return [a, b]; };
+  // where the legs part: the lowest height with body across the middle
+  let mid = side; { const [a, b] = full(o, side, row(H * .6)) ? run(side, row(H * .6)) : [side, side]; if ((b - a) * s < H * .35) mid = Math.round((a + b) / 2); }
+  let fork = row(H * .62); while (fork > row(H * .3) && full(o, mid, fork - 1)) fork--;
+  if (Y(fork) < H * .38 || Y(fork) > H * .56) { fork = row(H * .47); assumed.add('legs'); }
+  const walk = (starts, wall) => {
+    const d = new Float32Array(cols * rows).fill(1e9), Q = [starts.slice()]; for (const k of starts) d[k] = 0;
+    // distances in tenths of a square, handled in order
+    for (let q = 0; q < Q.length; q++) for (const k of Q[q] || []) {
+      if (Math.round(d[k] * 10) !== q) continue;
+      const c = k % cols, r = (k - c) / cols;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        if (!i && !j || !full(o, c + i, r + j)) continue;
+        const m = (r + j) * cols + c + i, v = d[k] + (i && j ? 1.4 : 1); if (wall && wall(c + i, r + j)) continue;
+        if (v < d[m] - .01) { d[m] = v; (Q[Math.round(v * 10)] ||= []).push(m); }
+      }
+    }
+    return d;
+  };
+  const [ha, hb] = run(mid, fork + 2), legs = (c, r) => r === fork + 2 && c >= ha && c <= hb;   // don't go down into the legs
+  const chest = walk([row(H * .72) * cols + mid], legs), neckY = H * .845;
+  // the neck: the narrowest row between shoulders and chin
+  let nk = row(neckY), slim = 1e9; for (let r = row(H * .8); r <= row(H * .89); r++) if (full(o, mid, r)) { const [a, b] = run(mid, r); if (b - a < slim) { slim = b - a; nk = r; } }
+  P.neck = inside(o, X(mid), Math.min(Y(nk), neckY) - H * .008);
+  for (const [name, dir] of [['Left', 1], ['Right', -1]]) {
+    let tip = -1, best = 0;
+    for (let k = 0; k < chest.length; k++) { const c = k % cols, r = (k - c) / cols; if ((c - mid) * dir * s < H * .1 || Y(r) > H * .95 || chest[k] > 1e8) continue; if (chest[k] > best) { best = chest[k]; tip = k; } }
+    const L = tip < 0 ? 0 : best * s;
+    if (L > H * .38 && L < H * .72) {
+      const d = walk([tip], legs), band = f => { let x = 0, y = 0, n = 0; for (let k = 0; k < d.length; k++) if (Math.abs(d[k] * s - f * H) < s * 1.6) { const c = k % cols, r = (k - c) / cols; if ((c - mid) * dir <= 0) continue; x += X(c); y += Y(r); n++; } return n ? [x / n, y / n] : null; };
+      const w = band(.108), e = band(.268), a = band(.345);
+      if (w && e && a) {
+        // the shoulder: carry on up the arm, level with the top of the chest
+        P[name + 'Hand'] = inside(o, ...w); P[name + 'ForeArm'] = inside(o, ...e);
+        const u = unit([a[0] - e[0], a[1] - e[1], 0]); let q = [e[0] + u[0] * H * .165, e[1] + u[1] * H * .165];
+        q = [X(mid) + dir * Math.min(Math.abs(q[0] - X(mid)), H * .115), Math.min(q[1], H * .82)];
+        P[name + 'Arm'] = inside(o, ...q);
+      }
+    }
+    if (!P[name + 'Hand']) {
+      assumed.add('arms');
+      for (const [b, x, y] of [['Arm', .1, .81], ['ForeArm', .14, .64], ['Hand', .16, .5]]) P[name + b] = inside(o, X(mid) + dir * x * H, y * H);
+    }
+    // legs: the middle of each leg's own stretch of a row
+    const leg = y => {
+      const r = row(y); let sx = 0, n = 0;
+      for (let q = r - 1; q <= r + 1; q++) for (let c = mid; Math.abs(c - mid) * s < H * .3; c += dir) if (full(o, c, q) && (c !== mid)) { const [a, b] = run(c, q); if ((b - a) * s > H * .02) { const lo = dir > 0 ? Math.max(a, mid) : a, hi = dir > 0 ? b : Math.min(b, mid); sx += X((lo + hi) / 2); n++; break; } }
+      return n ? sx / n : X(mid) + dir * H * .06;
+    };
+    P[name + 'Foot'] = inside(o, leg(H * .075), H * .055); P[name + 'Leg'] = inside(o, leg(H * .29), H * .285);
+    P[name + 'UpLeg'] = inside(o, X(mid) + (P[name + 'Leg'][0] - X(mid)) * .35 + dir * H * .038, H * .495);
+  }
+  // An arm that comes out with impossible lengths (a hand resting on the hip does that) is not to be trusted:
+  // copy the other one across, or fall back to the usual proportions.
+  const flat = (a, b) => Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1]) / H, fine = n => { const u = flat(n + 'Arm', n + 'ForeArm'), f = flat(n + 'ForeArm', n + 'Hand'), out = Math.abs(P[n + 'Arm'][0] - X(mid)) / H; return u > .12 && u < .21 && f > .11 && f < .19 && out > .07 && P[n + 'Arm'][1] > H * .74; };
+  const good = { Left: fine('Left'), Right: fine('Right') };
+  for (const n of ['Left', 'Right']) if (!good[n]) {
+    assumed.add('arms'); const m = n === 'Left' ? 'Right' : 'Left', dir = n === 'Left' ? 1 : -1;
+    for (const [b, x, y] of [['Arm', .1, .81], ['ForeArm', .14, .64], ['Hand', .16, .5]]) P[n + b] = good[m] ? inside(o, 2 * X(mid) - P[m + b][0], P[m + b][1]) : inside(o, X(mid) + dir * x * H, y * H);
+  }
+  return { points: P, assumed: [...assumed] };
+}
+
+// ---------- the template ----------
+const TOP = 'Hips';
+// glb: Marco, read by readGlb. Bones in order, parents first, with each one's place and turn at rest.
+export function templateOf(glb) {
+  const names = [TOP], up = {}; for (let i = 0; i < names.length; i++) for (const n of glb.names) if (glb.up[n] === names[i]) { names.push(n); up[n] = names[i]; }
+  const J = {}, turnOf = {};
+  for (const n of names) { const m = glb.world[n], x = unit([m[0], m[1], m[2]]), y = [m[4], m[5], m[6]], z = unit(cross(x, y)); J[n] = glb.joints[n]; turnOf[n] = [...x, ...cross(z, x), ...z]; }
+  const slot = glb.names.map(n => names.indexOf(n)), count = glb.pos.length / 3;
+  return { names, up, J, turnOf, pos: glb.pos, tri: glb.tri, who: glb.who.map(w => slot[w]), amt: glb.amt, normal: normals(glb.pos, weld(glb.pos), glb.tri), toes: [0, 1].map(q => toe(glb.pos, J[['Left', 'Right'][q] + 'Foot'])), top: high(glb.pos), count };
+}
+const high = P => { let y = -1e9; for (let i = 1; i < P.length; i += 3) y = Math.max(y, P[i]); return y; };
+// the tip of a foot: the part of it below the ankle that is furthest from the ankle, seen from above
+function toe(P, a) {
+  let best = 0, t = [a[0], a[1], a[2] + .1];
+  for (let i = 0; i < P.length; i += 3) { if (P[i + 1] > a[1] || Math.abs(P[i] - a[0]) > .13 || P[i + 2] < a[2]) continue; const d = Math.hypot(P[i] - a[0], P[i + 2] - a[2]); if (d > best && d < .32) { best = d; t = at(P, i / 3); } }
+  return t;
+}
+// vertices in the same place count as one (seams in the picture split them): vertex -> first of its kind
+export function weld(P) {
+  const seen = new Map(), out = new Uint32Array(P.length / 3);
+  for (let i = 0; i < out.length; i++) { const k = `${Math.round(P[i * 3] * 2e4)},${Math.round(P[i * 3 + 1] * 2e4)},${Math.round(P[i * 3 + 2] * 2e4)}`; let f = seen.get(k); if (f === undefined) seen.set(k, f = i); out[i] = f; }
+  return out;
+}
+function normals(P, one, tri) {
+  const N = new Float64Array(P.length);
+  for (let t = 0; t < tri.length; t += 3) { const a = one[tri[t]], b = one[tri[t + 1]], c = one[tri[t + 2]], n = cross(sub(at(P, b), at(P, a)), sub(at(P, c), at(P, a))); for (const v of [a, b, c]) for (let k = 0; k < 3; k++) N[v * 3 + k] += n[k]; }
+  for (let i = 0; i < one.length; i++) { const n = unit(at(N, one[i])); if (one[i] === i) N.set(n, i * 3); else N.set(n, i * 3); }
+  return N;
+}
+
+// ---------- fitting the skeleton ----------
+const MAIN = new Set(POINTS), NEXT = { Arm: 'ForeArm', ForeArm: 'Hand', UpLeg: 'Leg', Leg: 'Foot' };
+const parse = n => { const m = /^(Left|Right)(.*)$/.exec(n); return m ? [m[1], m[2]] : ['', n]; };
+// Every template bone placed in the model, and how each one turned and grew on the way.
+function place(T, mesh, points) {
+  const J = {}, R = {}, S = {}, hipsOf = K => mix(K.LeftUpLeg, K.RightUpLeg, .5), a0 = hipsOf(T.J), a1 = hipsOf(points);
+  const trunk = turn(sub(T.J.neck, a0), sub(points.neck, a1)), up = len(sub(points.neck, a1)) / len(sub(T.J.neck, a0));
+  const wide = len(sub(points.LeftArm, points.RightArm)) / len(sub(T.J.LeftArm, T.J.RightArm)), body = [wide, up, (wide + up) / 2];
+  const crown = Math.max(.5, (high(mesh.pos) - points.neck[1]) / (T.top - T.J.neck[1])), toes = ['Left', 'Right'].map(s => toe(mesh.pos, points[s + 'Foot']));
+  for (const n of T.names) {
+    const [side, b] = parse(n), q = side === 'Right' ? 1 : 0;
+    if (/^(neck|Head|head)/.test(n)) { R[n] = I3; S[n] = [crown, crown, crown]; }
+    else if (NEXT[b]) { const c = side + NEXT[b], k = len(sub(points[c], points[n])) / len(sub(T.J[c], T.J[n])); R[n] = turn(sub(T.J[c], T.J[n]), sub(points[c], points[n])); S[n] = [k, k, k]; }
+    else if (/^Hand/.test(b)) { R[n] = R[side + 'ForeArm']; S[n] = S[side + 'ForeArm']; }
+    else if (/^(Foot|Toe)/.test(b)) { const u = sub(T.toes[q], T.J[side + 'Foot']), v = sub(toes[q], points[side + 'Foot']); u[1] = v[1] = 0; const k = Math.min(1.6, Math.max(.6, len(v) / len(u))); R[n] = turn(u, v); S[n] = [k, k, k]; }
+    else { R[n] = trunk; S[n] = body; }
+    if (MAIN.has(n)) J[n] = points[n];
+    else if (n === TOP || R[n] === trunk) { const r = sub(T.J[n], a0); J[n] = mad(a1, rot(trunk, [r[0] * body[0], r[1] * body[1], r[2] * body[2]]), 1); }
+    else { const p = T.up[n], r = sub(T.J[n], T.J[p]), k = S[p]; J[n] = mad(J[p], rot(R[p], [r[0] * k[0], r[1] * k[1], r[2] * k[2]]), 1); }
+  }
+  return { J, R, S };
+}
+function skin(P, who, amt, move) {
+  const n = P.length / 3, out = new Float64Array(n * 3);
+  for (let i = 0; i < n; i++) { const p = at(P, i); let q = [0, 0, 0], w = 0; for (let c = 0; c < 4; c++) { const a = amt[i * 4 + c]; if (a) { q = mad(q, move(who[i * 4 + c], p), a); w += a; } } out.set(w ? q.map(x => x / w) : p, i * 3); }
+  return out;
+}
+
+// Each point of the model copies the weights of the template skin nearest to it that faces the same way,
+// after the template has been posed and sized to the model's own joints. Then they are smoothed a little.
+function follow(T, F, mesh, one, N) {
+  const B = T.names.length, posed = skin(T.pos, T.who, T.amt, (b, p) => { const n = T.names[b], r = sub(p, T.J[n]), k = F.S[n]; return mad(F.J[n], rot(F.R[n], [r[0] * k[0], r[1] * k[1], r[2] * k[2]]), 1); });
+  const M = normals(posed, weld(posed), T.tri), cell = .03, box = new Map(), key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + z + 512, g = x => Math.floor(x / cell);
+  for (let i = 0; i < T.count; i++) { const k = key(g(posed[i * 3]), g(posed[i * 3 + 1]), g(posed[i * 3 + 2])); const l = box.get(k); if (l) l.push(i); else box.set(k, [i]); }
+  const n = one.length, W = new Float32Array(n * B), KEEP = 6, first = []; for (let i = 0; i < n; i++) if (one[i] === i) first.push(i);
+  for (const i of first) {
+    const x = mesh.pos[i * 3], y = mesh.pos[i * 3 + 1], z = mesh.pos[i * 3 + 2], a = N[i * 3], b = N[i * 3 + 1], c = N[i * 3 + 2], gx = g(x), gy = g(y), gz = g(z), top = [];
+    for (let r = 0; r < 40; r++) {
+      if (top.length === KEEP && top[0].d < ((r - 1) * cell) ** 2) break;
+      for (let u = -r; u <= r; u++) for (let v = -r; v <= r; v++) for (let w = -r; w <= r; w += Math.max(Math.abs(u), Math.abs(v)) === r ? 1 : 2 * r || 1) {
+        const l = box.get(key(gx + u, gy + v, gz + w)); if (!l) continue;
+        for (const t of l) {
+          const d = (posed[t * 3] - x) ** 2 + (posed[t * 3 + 1] - y) ** 2 + (posed[t * 3 + 2] - z) ** 2 + .008 * (1 - (M[t * 3] * a + M[t * 3 + 1] * b + M[t * 3 + 2] * c));
+          if (top.length === KEEP && d >= top[KEEP - 1].d) continue;
+          let q = top.length; while (q && top[q - 1].d > d) q--; top.splice(q, 0, { d, t }); if (top.length > KEEP) top.pop();
+        }
+      }
+    }
+    let sum = 0; for (const { d, t } of top) { const f = 1 / (d + 1e-5); sum += f; for (let k = 0; k < 4; k++) if (T.amt[t * 4 + k]) W[i * B + T.who[t * 4 + k]] += f * T.amt[t * 4 + k]; }
+    if (sum) for (let k = 0; k < B; k++) W[i * B + k] /= sum;
+  }
+  const near = new Map(first.map(i => [i, new Set()]));
+  for (let t = 0; t < mesh.tri.length; t += 3) { const v = [one[mesh.tri[t]], one[mesh.tri[t + 1]], one[mesh.tri[t + 2]]]; for (let k = 0; k < 3; k++) { near.get(v[k]).add(v[(k + 1) % 3]); near.get(v[k]).add(v[(k + 2) % 3]); } }
+  stray(W, B, T, first, near);
+  for (let turns = 0; turns < 6; turns++) { const old = W.slice(); for (const i of first) { const l = near.get(i); if (!l.size) continue; for (let k = 0; k < B; k++) { let s = 0; for (const j of l) s += old[j * B + k]; W[i * B + k] = old[i * B + k] * .5 + s / l.size * .5; } } }
+  // four bones a point, the most a GLB holds
+  const who = new Uint8Array(n * 4), amt = new Float32Array(n * 4);
+  for (const i of first) { const l = []; for (let k = 0; k < B; k++) if (W[i * B + k] > .004) l.push([W[i * B + k], k]); l.sort((p, q) => q[0] - p[0]); const s = l.slice(0, 4).reduce((p, q) => p + q[0], 0) || 1; if (!l.length) l.push([1, 0]); l.slice(0, 4).forEach(([w, k], c) => { who[i * 4 + c] = k; amt[i * 4 + c] = w / s; }); }
+  for (let i = 0; i < n; i++) if (one[i] !== i) for (let c = 0; c < 4; c++) { who[i * 4 + c] = who[one[i] * 4 + c]; amt[i * 4 + c] = amt[one[i] * 4 + c]; }
+  return { who, amt };
+}
+// A hand hanging by the hip can pick up a patch of thigh, or the other way round. Patches cut off from the
+// rest of their own limb are handed to whatever surrounds them.
+function stray(W, B, T, first, near) {
+  const limb = T.names.map(n => { const [s, b] = parse(n); return !s || b === 'Shoulder' ? 0 : (/Arm|Hand/.test(b) ? 1 : 2) + (s === 'Left' ? 0 : 2); });
+  const of = new Map(); for (const i of first) { const s = [0, 0, 0, 0, 0]; for (let k = 0; k < B; k++) s[limb[k]] += W[i * B + k]; of.set(i, s.indexOf(Math.max(...s))); }
+  const done = new Set(), groups = [];
+  for (const i of first) { if (done.has(i)) continue; const l = [i], g = of.get(i); done.add(i); for (let q = 0; q < l.length; q++) for (const j of near.get(l[q])) if (!done.has(j) && of.get(j) === g) { done.add(j); l.push(j); } groups.push({ g, l }); }
+  const biggest = [0, 1, 2, 3, 4].map(g => Math.max(0, ...groups.filter(x => x.g === g).map(x => x.l.length)));
+  for (const { g, l } of groups) {
+    if (l.length === biggest[g] || l.length > biggest[g] * .15) continue;
+    const own = new Set(l); let edge = l.filter(i => [...near.get(i)].some(j => !own.has(j))); if (!edge.length) continue;   // a loose piece (a button, an eye) keeps what it has
+    while (edge.length) { const next = new Set(); for (const i of edge) { const from = [...near.get(i)].filter(j => !own.has(j)); if (!from.length) continue; for (let k = 0; k < B; k++) W[i * B + k] = from.reduce((s, j) => s + W[j * B + k], 0) / from.length; } for (const i of edge) own.delete(i); for (const i of edge) for (const j of near.get(i)) if (own.has(j)) next.add(j); edge = [...next]; }
+  }
+}
+
+// Model + thirteen points -> { pos, normal, who, amt, bones }, standing the way Marco stands.
+export function rig(T, mesh, points) {
+  for (const n of POINTS) if (!points[n]) throw new Error(`The ${LABEL[n] || LABEL[parse(n)[1]]} is missing.`);
+  for (const s of ['Left', 'Right']) for (const [a, b] of Object.entries(NEXT)) if (len(sub(points[s + a], points[s + b])) < mesh.height * .04) throw new Error(`The ${LABEL[a]} and ${LABEL[b]} dots are on top of each other.`);
+  if (points.neck[1] - Math.max(points.LeftUpLeg[1], points.RightUpLeg[1]) < mesh.height * .1) throw new Error('The neck dot has to be above the hip dots.');
+  const F = place(T, mesh, points), one = weld(mesh.pos), N = normals(mesh.pos, one, mesh.tri), { who, amt } = follow(T, F, mesh, one, N);
+  // undo each bone's turn: that is the lab stance, with the model's own limb lengths
+  const Q = {}, J = {}; for (const n of T.names) { Q[n] = flip(F.R[n]); J[n] = n === TOP ? F.J[n] : mad(J[T.up[n]], rot(Q[T.up[n]], sub(F.J[n], F.J[T.up[n]])), 1); }
+  const pos = skin(mesh.pos, who, amt, (b, p) => { const n = T.names[b]; return mad(J[n], rot(Q[n], sub(p, F.J[n])), 1); });
+  let low = 1e9; for (let i = 1; i < pos.length; i += 3) low = Math.min(low, pos[i]);
+  for (let i = 1; i < pos.length; i += 3) pos[i] -= low;
+  const bones = T.names.map(n => ({ name: n, up: T.up[n], at: [J[n][0], J[n][1] - low, J[n][2]], turn: T.turnOf[n] }));
+  return { pos, normal: normals(pos, one, mesh.tri), who, amt, bones };
+}
+
+// A lab body changed on the Match page -> the same shape of result. It keeps its own skeleton and weights; the
+// bones move with the flesh by going through reshape as if they were points on the body.
+export function fromMatch(glb, body, controls) {
+  const names = [], add = n => { if (names.includes(n) || !glb.world[n]) return; if (glb.names.includes(glb.up[n])) add(glb.up[n]); names.push(n); }; glb.names.forEach(add);
+  const G = body.held.length / (body.pos.length / 3), n = body.pos.length / 3, sum = names.map(() => new Float64Array(G)), spot = glb.names.map(x => names.indexOf(x));
+  for (let i = 0; i < n * 4; i++) if (glb.amt[i]) for (let g = 0; g < G; g++) sum[spot[glb.who[i]]][g] += glb.amt[i] * body.held[(i >> 2) * G + g];
+  // a bone belongs to the group most of its skin is in; one that holds no skin goes with its parent
+  const pick = names.map((x, k) => Math.max(...sum[k]) > 0 ? sum[k].indexOf(Math.max(...sum[k])) : -1); names.forEach((x, k) => { if (pick[k] < 0) pick[k] = Math.max(0, pick[names.indexOf(glb.up[x])] ?? 0); });
+  const pos = new Float64Array((n + names.length) * 3), held = new Float32Array((n + names.length) * G); pos.set(body.pos); held.set(body.held);
+  names.forEach((x, k) => { pos.set(glb.joints[x], (n + k) * 3); held[(n + k) * G + pick[k]] = 1; });
+  const out = reshape({ ...body, pos, held }, controls).pos, p = out.slice(0, n * 3), one = weld(body.pos);
+  const bones = names.map((x, k) => { const m = glb.world[x], a = unit([m[0], m[1], m[2]]), c = unit(cross(a, [m[4], m[5], m[6]])); return { name: x, up: names.includes(glb.up[x]) ? glb.up[x] : undefined, at: at(out, n + k), turn: [...a, ...cross(c, a), ...c] }; });
+  let low = 1e9; for (let i = 1; i < p.length; i += 3) low = Math.min(low, p[i]); for (let i = 1; i < p.length; i += 3) p[i] -= low; for (const b of bones) b.at[1] -= low;
+  return { pos: p, normal: normals(p, one, body.tri), who: glb.who.map(w => spot[w]), amt: glb.amt, bones };
+}
+
+// ---------- an example ----------
+// A plain artist's mannequin with its arms straight out, built from rounded limbs: nothing like the template's
+// stance, so it shows the whole job.
+export function mannequin() {
+  const pos = [], tri = [];
+  // a tapered tube with round ends, from a to b; flat squeezes it front to back
+  const limb = (a, b, ra, rb, flat = 1) => {
+    const x = unit(sub(b, a)), u = unit(cross(x, Math.abs(x[2]) < .9 ? [0, 0, 1] : [0, 1, 0])), v = cross(x, u), L = len(sub(b, a)), rings = [], base = pos.length / 3, S = 28;
+    for (let i = 0; i <= 7; i++) { const t = i / 7 * Math.PI / 2; rings.push([-ra * Math.cos(t), ra * Math.sin(t)]); }
+    for (let i = 1; i < 14; i++) rings.push([L * i / 14, ra + (rb - ra) * i / 14]);
+    for (let i = 7; i >= 0; i--) { const t = i / 7 * Math.PI / 2; rings.push([L + rb * Math.cos(t), rb * Math.sin(t)]); }
+    for (const [h, r] of rings) for (let k = 0; k < S; k++) { const t = k / S * 2 * Math.PI, o = mad(mad([0, 0, 0], u, Math.cos(t) * r), v, Math.sin(t) * r); o[2] *= flat; pos.push(...mad(mad(a, x, h), o, 1)); }
+    for (let i = 0; i < rings.length - 1; i++) for (let k = 0; k < S; k++) { const p = base + i * S + k, q = base + i * S + (k + 1) % S; tri.push(p, q, p + S, q, q + S, p + S); }
+  };
+  limb([0, 1.68, .01], [0, 1.62, .015], .085, .07); limb([0, 1.5, 0], [0, 1.6, 0], .045, .045);
+  limb([0, 1.02, 0], [0, 1.36, 0], .13, .165, .72); limb([-.13, 1.42, 0], [.13, 1.42, 0], .07, .07); limb([0, .93, 0], [0, 1.0, 0], .15, .13, .8);
+  for (const s of [1, -1]) {
+    limb([.17 * s, 1.42, 0], [.45 * s, 1.42, 0], .055, .042); limb([.45 * s, 1.42, 0], [.7 * s, 1.42, 0], .042, .03); limb([.72 * s, 1.42, 0], [.86 * s, 1.42, 0], .036, .02, .8);
+    limb([.09 * s, .92, 0], [.1 * s, .5, 0], .08, .055); limb([.1 * s, .5, 0], [.1 * s, .09, -.01], .055, .036); limb([.1 * s, .045, -.03], [.11 * s, .035, .15], .042, .034);
+  }
+  return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri), known: { neck: [0, 1.49, 0], ...Object.fromEntries(['Left', 'Right'].flatMap((n, q) => { const s = q ? -1 : 1; return [['Arm', .17, 1.42], ['ForeArm', .45, 1.42], ['Hand', .7, 1.42], ['UpLeg', .09, .92], ['Leg', .1, .5], ['Foot', .1, .09]].map(([b, x, y]) => [n + b, [x * s, y, 0]]); })) } };
+}
+
+// ---------- writing it out ----------
+export const idOf = name => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'character';
+// src: the model as read by readGlb or readObj (its pictures and materials are carried over untouched).
+export function writeGlb(src, C, { name, source = 'upload' }) {
+  const chunks = [], views = [], accessors = []; let size = 0;
+  const view = (u8, target) => { const pad = (4 - size % 4) % 4; if (pad) { chunks.push(new Uint8Array(pad)); size += pad; } views.push({ buffer: 0, byteOffset: size, byteLength: u8.byteLength, ...(target && { target }) }); chunks.push(u8); size += u8.byteLength; return views.length - 1; };
+  const put = (arr, componentType, type, target, extra = {}) => { accessors.push({ bufferView: view(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength), target), componentType, count: arr.length / SIZE[type], type, ...extra }); return accessors.length - 1; };
+  const old = src.json || {}, n = C.pos.length / 3, parts = src.parts || [{ base: 0, count: n, first: 0, last: src.tri.length, attributes: {} }];
+  const big = C.bones.length > 255 ? Uint16Array : Uint8Array;
+  const primitives = parts.map(p => {
+    const cut = (A, k, Type) => Type.from(A.slice(p.base * k, (p.base + p.count) * k)), P = cut(C.pos, 3, Float32Array), min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
+    P.forEach((v, i) => { min[i % 3] = Math.min(min[i % 3], v); max[i % 3] = Math.max(max[i % 3], v); });
+    const attributes = { POSITION: put(P, 5126, 'VEC3', 34962, { min, max }), NORMAL: put(cut(C.normal, 3, Float32Array), 5126, 'VEC3', 34962), JOINTS_0: put(cut(C.who, 4, big), big === Uint8Array ? 5121 : 5123, 'VEC4', 34962), WEIGHTS_0: put(cut(C.amt, 4, Float32Array), 5126, 'VEC4', 34962) };
+    for (const [k, i] of Object.entries(p.attributes)) if (/^(TEXCOORD|COLOR)_\d+$/.test(k)) attributes[k] = put(Float32Array.from(src.read(i)), 5126, old.accessors[i].type, 34962);
+    const tri = Uint32Array.from(src.tri.slice(p.first, p.last), v => v - p.base);
+    return { attributes, indices: put(tri, 5125, 'SCALAR', 34963), material: p.material ?? (old.materials ? undefined : 0) };
+  });
+  const images = (old.images || []).map(m => { if (m.bufferView === undefined) return m; const b = old.bufferViews[m.bufferView]; return { ...m, bufferView: view(src.data.slice(b.byteOffset || 0, (b.byteOffset || 0) + b.byteLength)) }; });
+  if (images.some(m => m.uri && !m.uri.startsWith('data:'))) throw new Error('This model keeps its pictures in separate files. Export it as one GLB file with the pictures inside.');
+  const spot = new Map(C.bones.map((b, i) => [b.name, i])), ibm = new Float32Array(C.bones.length * 16);
+  const nodes = C.bones.map((b, i) => {
+    const p = b.up === undefined ? null : C.bones[spot.get(b.up)], back = p ? flip(p.turn) : I3, inv = flip(b.turn), t = rot(inv, b.at);
+    ibm.set([inv[0], inv[1], inv[2], 0, inv[3], inv[4], inv[5], 0, inv[6], inv[7], inv[8], 0, -t[0], -t[1], -t[2], 1], i * 16);
+    const kids = C.bones.flatMap((c, k) => c.up === b.name ? [k] : []);
+    return { name: b.name, translation: rot(back, p ? sub(b.at, p.at) : b.at), rotation: quat(times(back, b.turn)), ...(kids.length && { children: kids }) };
+  });
+  const roots = C.bones.flatMap((b, i) => b.up === undefined ? [i] : []), M = nodes.length, height = high(C.pos);
+  nodes.push({ name: 'Body', mesh: 0, skin: 0 }, { name: 'Armature', children: [...roots, M] });
+  const used = (old.extensionsUsed || []).filter(e => /^(EXT_texture|KHR_texture|KHR_materials)/.test(e)), need = (old.extensionsRequired || []).filter(e => used.includes(e));
+  const g = {
+    asset: { version: '2.0', generator: 'THE_LAB character maker', extras: { lab: { character: 1, id: idOf(name), name, source, heightM: Math.round(height * 100) / 100 } } },
+    scene: 0, scenes: [{ nodes: [M + 1] }], nodes, meshes: [{ name: 'Body', primitives }],
+    skins: [{ joints: C.bones.map((_, i) => i), skeleton: roots[0], inverseBindMatrices: put(ibm, 5126, 'MAT4') }],
+    materials: old.materials || [{ name: 'Clay', pbrMetallicRoughness: { baseColorFactor: [.62, .55, .48, 1], metallicFactor: 0, roughnessFactor: .75 } }],
+    ...(old.textures && { textures: old.textures }), ...(old.samplers && { samplers: old.samplers }), ...(images.length && { images }),
+    ...(used.length && { extensionsUsed: used }), ...(need.length && { extensionsRequired: need }), accessors, bufferViews: views, buffers: [{ byteLength: size + (4 - size % 4) % 4 }],
+  };
+  let text = new TextEncoder().encode(JSON.stringify(g)); const jl = Math.ceil(text.length / 4) * 4, bl = g.buffers[0].byteLength, out = new Uint8Array(28 + jl + bl), v = new DataView(out.buffer);
+  out.fill(32, 20, 20 + jl); out.set(text, 20); [0x46546c67, 2, out.length, jl, 0x4e4f534a].forEach((x, i) => v.setUint32(i * 4, x, true)); v.setUint32(20 + jl, bl, true); v.setUint32(24 + jl, 0x004e4942, true);
+  let o = 28 + jl; for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+// The note a saved character carries about itself; null when a file isn't one.
+export function about(buffer) {
+  const v = new DataView(buffer.buffer || buffer, buffer.byteOffset || 0); if (v.byteLength < 20 || v.getUint32(0, true) !== 0x46546c67) return null;
+  try { return JSON.parse(new TextDecoder().decode(new Uint8Array(v.buffer, v.byteOffset + 20, v.getUint32(12, true)))).asset?.extras?.lab || null; } catch (_) { return null; }
+}
+// The same file under another name.
+export function rename(glb, name) {
+  const v = new DataView(glb.buffer, glb.byteOffset), jl = v.getUint32(12, true), g = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jl))); Object.assign(g.asset.extras.lab, { id: idOf(name), name });
+  const text = new TextEncoder().encode(JSON.stringify(g)), n = Math.ceil(text.length / 4) * 4, out = new Uint8Array(20 + n + glb.length - 20 - jl), w = new DataView(out.buffer);
+  out.set(glb.subarray(0, 20)); out.fill(32, 20, 20 + n); out.set(text, 20); out.set(glb.subarray(20 + jl), 20 + n); w.setUint32(8, out.length, true); w.setUint32(12, n, true); return out;
+}
