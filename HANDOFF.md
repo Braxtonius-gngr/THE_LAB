@@ -73,3 +73,11 @@ python3 -m http.server 8765     # repo root
 # poses:                    /lab/pose.html
 # window.__world exposes RES, arrive(key), depart(R), bassSound, listener, voice, nav
 ```
+
+## Reference matching (2026-12-25, branch `claude/reference-match-arm`)
+- [`lab/match.html`](lab/match.html) copies the shape of a real left arm onto a lab body, from a front and side photo or a GLB/OBJ scan. The maths is in [`lab/match.mjs`](lab/match.mjs) (no DOM, no Three.js); tests: `node tools/match/test.mjs`.
+- It reads width and depth at 8 places plus two lengths, changes the arm until they agree, and scores itself at 6 places the fit never used. No randomness: same input, same arm.
+- Tested only on made references (lab bodies and drawn photos), not yet on a real photo or phone scan.
+- It shows and saves numbers (`arm-match.json`); nothing loads them into the world yet, and the elbow and wrist bones would have to move with the new lengths when that is added.
+- Tariq is left out: his rig's elbow bone sits by the wrist.
+- Next: a real reference, then physique, hands, face.

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>THE_LAB · Match</title>
+<style>
+  :root{--bg:#1b1a18;--panel:#2c2a27;--ink:#eee;--dim:#b0a898;--gold:#d8b25a;--line:#3d3a35}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+  header,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  header{padding:10px 12px;border-bottom:1px solid var(--line)}
+  h1{font-size:16px;margin:0 8px 0 0}
+  .chip{background:var(--panel);border:1px solid var(--line);color:var(--ink);padding:9px 14px;min-height:42px;border-radius:999px;font:inherit;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+  .chip.on,.go{background:var(--gold);color:#1b1a18;border-color:var(--gold)}
+  .chip:disabled{opacity:.4;cursor:default}
+  .chip:focus-visible,label.chip:focus-within,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+  label.chip input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+  #step{padding:10px 12px;background:#24221f;color:var(--gold);min-height:42px}
+  main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}
+  @media (max-width:760px){main{grid-template-columns:1fr} #step{height:88px;overflow:auto} /* fixed, so the picture never shifts between taps */}
+  .box{background:#111;border:1px solid var(--line);border-radius:10px;overflow:hidden;position:relative;height:56vh;min-height:320px}
+  .box canvas{width:100%;height:100%;display:block;touch-action:none}
+  .cap{position:absolute;left:6px;top:6px;max-width:calc(100% - 12px);font-size:13px;color:var(--ink);background:rgba(20,19,17,.85);padding:3px 8px;border-radius:6px;pointer-events:none}
+  .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--dim);pointer-events:none}
+  section{padding:0 12px 24px;max-width:760px}
+  table{border-collapse:collapse;width:100%} td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums} td:first-child,th:first-child{text-align:left} th{color:var(--dim);font-weight:400}
+  #score{font-size:22px;margin:12px 0 4px} .dim{color:var(--dim)} [hidden]{display:none!important}
+  input[type=number]{width:84px;min-height:42px;background:#111;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
+</style></head><body>
+<header>
+  <a class="chip" href="../">← Lab</a><h1>Match an arm</h1>
+  <button class="chip on" id="mPhotos">Photos</button><button class="chip" id="mScan">3D scan</button>
+  <label class="dim">Lab body <select class="chip" id="body"></select></label>
+</header>
+<div id="step" role="status" aria-live="polite">Loading the lab arm…</div>
+<div class="row" style="padding:10px 12px 0">
+  <span class="row" id="photoBar"><button class="chip on" id="vFront">Front</button><button class="chip" id="vSide">Side</button>
+    <label class="chip">Choose photo<input type="file" id="photo" accept="image/*"></label></span>
+  <span class="row" id="scanBar" hidden><label class="chip">Choose scan<input type="file" id="scan" accept=".glb,.obj"></label><button class="chip" id="tip">Tip it over</button></span>
+  <button class="chip" id="undo">Undo tap</button><button class="chip" id="example">Try an example</button>
+  <label>Shoulder to wrist <input type="number" id="len" min="20" max="90" step="0.5" placeholder="e.g. 52"> cm</label>
+  <button class="chip go" id="go" disabled>Match</button>
+</div>
+<main>
+  <div class="box"><canvas id="ref"></canvas><canvas id="ref3" hidden></canvas><div class="cap" id="refCap">Reference</div><div class="empty" id="empty"></div></div>
+  <div class="box"><canvas id="out"></canvas><div class="cap">Lab arm · grey is before, gold is matched · drag to turn</div></div>
+</main>
+<section><div id="res"></div>
+  <p class="dim">Files stay on this device; nothing is uploaded. Only use photos or scans of adults who have agreed to it.</p></section>
+<script type="module">
+import * as T from '../assets/vendor/three/three.module.js';
+import * as M from './match.mjs';
+const $ = id => document.getElementById(id), ALL = [...M.FIT, ...M.CHECK], NF = M.FIT.length;
+const JOINT = ['middle of the shoulder joint', 'middle of the elbow', 'middle of the wrist'];
+// Tariq is left out: his rig's elbow bone sits by the wrist, so his arm can't be read in two halves.
+const BODIES = [['adult-base-01', 'Marco'], ['dante', 'Dante'], ['adult-base-02', 'Adrian'], ['cole', 'Cole'], ['tommy', 'Tommy'], ['rodin', 'Rodin']];
+$('body').innerHTML = BODIES.map(([i, n]) => `<option value="${i}">${n}</option>`).join('');
+let mode = 'photos', view = 'front', arm = null, scan = null, busy = false, wait = 0;
+const shots = { front: blank(), side: blank() };
+function blank() { return { img: null, data: null, joints: [], edges: null }; }
+const say = t => { $('step').textContent = t; };
+
+// ---------- 3D views ----------
+function stage(canvas) {
+  const r = new T.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }), scene = new T.Scene(), cam = new T.PerspectiveCamera(30, 1, .001, 1000), g = new T.Group();
+  scene.background = new T.Color('#161513'); scene.add(new T.HemisphereLight('#fff', '#665', 2.2), g);
+  const sun = new T.DirectionalLight('#fff', 2); sun.position.set(1, 2, 3); scene.add(sun);
+  const s = { r, scene, cam, g, yaw: 0, zoom: 1, mid: new T.Vector3(), size: 1, half: new T.Vector3(1, 1, 1), moved: 0, tap: null };
+  s.draw = () => {
+    const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+    r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+    const d = (Math.max(s.half.y, s.half.x * h / w) / Math.tan(Math.PI / 12) * 1.12 + s.half.z) * s.zoom;
+    cam.near = d / 100; cam.far = d * 20; cam.updateProjectionMatrix();
+    cam.position.set(s.mid.x + Math.sin(s.yaw) * d, s.mid.y, s.mid.z + Math.cos(s.yaw) * d); cam.lookAt(s.mid); sun.position.copy(cam.position).y += d; r.render(scene, cam);
+  };
+  const down = new Map(); let pinch = 0;
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); down.set(e.pointerId, [e.clientX, e.clientY]); if (down.size === 1) s.moved = 0; else pinch = 0; });
+  canvas.addEventListener('pointermove', e => {
+    const p = down.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; down.set(e.pointerId, [e.clientX, e.clientY]); s.moved += Math.abs(dx) + Math.abs(dy);
+    const k = 2 * s.size * s.zoom / canvas.clientHeight;
+    if (down.size === 1) { s.yaw -= dx * .01; s.mid.y += dy * k * .6; }
+    else { s.mid.y += dy * k * .5; const [a, b] = [...down.values()], q = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) s.zoom = Math.min(3, Math.max(.08, s.zoom * pinch / q)); pinch = q; }
+    s.draw();
+  });
+  const up = e => { const one = down.size === 1; down.delete(e.pointerId); pinch = 0; if (e.type === 'pointerup' && one && s.moved < 8 && s.tap) s.tap(e); };
+  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('wheel', e => { e.preventDefault(); s.zoom = Math.min(3, Math.max(.08, s.zoom * Math.exp(e.deltaY * .001))); s.draw(); }, { passive: false });
+  s.frame = o => { const b = new T.Box3().setFromObject(o); b.getCenter(s.mid); b.getSize(s.half).multiplyScalar(.5); s.size = s.half.length(); s.zoom = 1; };
+  return s;
+}
+const clay = (m, color, opacity = 1) => {
+  if (m.weight) m = { ...m, tri: m.tri.filter((_, i) => M.isArm(m, i - i % 3)) };
+  const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(m.pos, 3)); g.setIndex(new T.BufferAttribute(m.tri, 1)); g.computeVertexNormals();
+  return new T.Mesh(g, new T.MeshStandardMaterial({ color, roughness: .8, side: T.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity === 1 }));
+};
+const wipe = g => { for (const o of [...g.children]) { g.remove(o); o.geometry?.dispose(); o.material?.dispose(); } };
+let out, ref3;
+try { out = stage($('out')); ref3 = stage($('ref3')); } catch { say('This page needs 3D graphics (WebGL), which this browser has turned off.'); throw new Error('no webgl'); }
+
+function show(matched) {
+  wipe(out.g); const old = clay(arm, '#9a968e', matched ? .35 : 1); out.g.add(old); if (matched) out.g.add(clay(matched, '#d8a24a')); if (!matched) out.frame(old); out.draw();
+}
+
+// ---------- photos ----------
+const cv = $('ref'), cx = cv.getContext('2d'); let fitTo = { k: 1, x: 0, y: 0 }, grab = null;
+function drawPhoto() {
+  const s = shots[view], w = cv.clientWidth, h = cv.clientHeight, r = Math.min(devicePixelRatio, 2);
+  cv.width = w * r; cv.height = h * r; cx.setTransform(r, 0, 0, r, 0, 0); if (!s.img) return;
+  const k = Math.min(w / s.img.width, h / s.img.height); fitTo = { k, x: (w - s.img.width * k) / 2, y: (h - s.img.height * k) / 2 };
+  cx.drawImage(s.img, fitTo.x, fitTo.y, s.img.width * k, s.img.height * k);
+  const at = p => [fitTo.x + p[0] * k, fitTo.y + p[1] * k], dot = (p, c, z) => { cx.beginPath(); cx.arc(...at(p), z, 0, 7); cx.fillStyle = c; cx.fill(); cx.strokeStyle = '#000'; cx.lineWidth = 1; cx.stroke(); };
+  if (s.joints.length > 1) { cx.beginPath(); s.joints.forEach((p, i) => cx[i ? 'lineTo' : 'moveTo'](...at(p))); cx.strokeStyle = '#000'; cx.lineWidth = 4; cx.stroke(); cx.strokeStyle = '#d8b25a'; cx.lineWidth = 2; cx.stroke(); }
+  s.edges?.slice(0, NF).forEach(e => { if (!e) return; cx.beginPath(); cx.moveTo(...at(e.a)); cx.lineTo(...at(e.b)); cx.strokeStyle = '#ff7aa8'; cx.lineWidth = 2; cx.stroke(); dot(e.a, '#ff7aa8', 5); dot(e.b, '#ff7aa8', 5); });
+  s.joints.forEach(p => dot(p, '#7ccfff', 7));
+}
+const inPhoto = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left - fitTo.x) / fitTo.k, (e.clientY - b.top - fitTo.y) / fitTo.k]; };
+const trace = s => { s.edges = s.joints.length === 3 ? M.tracePhoto(s.data, s.joints, ALL) : null; };
+cv.addEventListener('pointerdown', e => {
+  const s = shots[view]; if (!s.img || busy) return; const p = inPhoto(e); cv.setPointerCapture(e.pointerId);
+  const near = [...s.joints.map((q, i) => ({ q, set: v => { s.joints[i] = v; }, joint: true })), ...(s.edges || []).slice(0, NF).flatMap(x => x ? ['a', 'b'].map(c => ({ q: x[c], set: v => { x[c] = v; } })) : [])]
+    .map(o => ({ ...o, d: Math.hypot(o.q[0] - p[0], o.q[1] - p[1]) * fitTo.k })).sort((a, b) => a.d - b.d)[0];
+  if (near && near.d < 22) { grab = near; return; }
+  if (s.joints.length < 3 && p[0] >= 0 && p[1] >= 0 && p[0] < s.img.width && p[1] < s.img.height) { s.joints.push(p); trace(s); refresh(); }
+});
+cv.addEventListener('pointermove', e => { if (grab) { grab.set(inPhoto(e)); drawPhoto(); } });
+const drop = () => { if (grab?.joint) trace(shots[view]); if (grab) { grab = null; refresh(); } };
+cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
+function setShot(v, img) {
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, c.width, c.height); shots[v] = { ...blank(), img: c, data: x.getImageData(0, 0, c.width, c.height) };
+}
+
+// ---------- scan ----------
+function setScan(mesh) { scan = { mesh, joints: [], front: null }; paintScan(true); }
+function paintScan(frame) {
+  wipe(ref3.g); const m = clay(scan.mesh, '#b9b2a6'); ref3.g.add(m); if (frame) { ref3.yaw = 0; ref3.frame(m); }
+  for (const j of scan.joints) { const b = new T.Mesh(new T.SphereGeometry(ref3.size * .012), new T.MeshBasicMaterial({ color: '#7ccfff', depthTest: false })); b.position.set(...j); b.renderOrder = 2; ref3.g.add(b); }
+  ref3.draw();
+}
+ref3.tap = e => {
+  if (!scan || scan.joints.length > 2 || busy) return;
+  const b = $('ref3').getBoundingClientRect(), ray = new T.Raycaster(); ray.setFromCamera(new T.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), ref3.cam);
+  const hits = ray.intersectObject(ref3.g.children[0]); if (!hits.length) return say('That missed the scan. Tap on the arm itself.');
+  // the joint is inside the arm: halfway between where the tap goes in and where it comes out
+  const far = hits.find(h => h.distance - hits[0].distance > ref3.size * .005) || hits[0];
+  scan.joints.push(hits[0].point.clone().add(far.point).multiplyScalar(.5).toArray());
+  if (scan.joints.length === 1) scan.front = [Math.sin(ref3.yaw), 0, Math.cos(ref3.yaw)];
+  paintScan(); refresh();
+};
+
+// ---------- page state ----------
+const ready = () => arm && !busy && (mode === 'scan' ? scan?.joints.length === 3 : ['front', 'side'].every(v => shots[v].joints.length === 3));
+function refresh() {
+  const ph = mode === 'photos', s = shots[view];
+  $('mPhotos').classList.toggle('on', ph); $('mScan').classList.toggle('on', !ph); $('photoBar').hidden = !ph; $('scanBar').hidden = ph; $('ref').hidden = !ph; $('ref3').hidden = ph;
+  $('vFront').classList.toggle('on', view === 'front'); $('vSide').classList.toggle('on', view === 'side'); $('go').disabled = !ready(); $('tip').disabled = !scan;
+  $('refCap').textContent = ph ? `Reference · ${view}` : 'Reference · scan';
+  $('empty').hidden = ph ? !!s.img : !!scan;
+  $('empty').textContent = ph ? (view === 'front' ? 'Front photo: bare arm held a little away from the body, straight, plain wall behind.' : 'Side photo: turn side-on and let the same arm hang straight down, plain wall behind.') : 'A phone scan saved as GLB or OBJ. The arm must not touch the body.';
+  if (ph) drawPhoto(); else ref3.draw();
+  if (!arm || busy) return;
+  const n = ph ? s.joints.length : scan?.joints.length, has = ph ? s.img : scan;
+  const lost = ph && n === 3 ? s.edges.slice(0, NF).filter(e => !e).length : 0;
+  say(!has ? (ph ? `Choose the ${view} photo, or try the example.` : 'Choose a scan, or try the example.')
+    : n < 3 ? `${!ph && !n ? 'Turn it to face you, zoom in, then tap' : 'Tap'} the ${JOINT[n]} (${n + 1} of 3).`
+    : lost ? `${lost} edge${lost > 1 ? 's' : ''} not found: is the wall a similar colour to the arm? Drag the blue dots to try again.`
+    : ph && !ready() ? `Drag any pink dot that is off the arm's edge, then do the ${view === 'front' ? 'side' : 'front'} photo.`
+    : ph ? "Check the pink dots sit on the arm's edges, then press Match." : 'Ready. Press Match.');
+}
+async function load() {
+  const mine = ++wait; arm = null; $('res').innerHTML = ''; refresh(); say('Loading the lab arm…');
+  try { const a = await fetchArm($('body').value); if (mine !== wait) return; arm = a.arm; show(); refresh(); } catch (e) { if (mine === wait) say(`Could not load this body: ${e.message}`); }
+}
+async function fetchArm(id) { const r = await fetch(`../assets/bodies/${id}/mobile.glb`); if (!r.ok) throw new Error(`file not found (${r.status})`); const body = M.readGlb(await r.arrayBuffer()); return { body, arm: M.armOf(body) }; }
+const armLength = j => M.frames(j).reduce((s, f) => s + f.length, 0);
+
+function match() {
+  const typed = parseFloat($('len').value) / 100, own = armLength(arm.joints); let ref, sized = typed >= .2 && typed <= .9;
+  try {
+    if (mode === 'photos') ref = M.readPhotos(shots.front, shots.side, sized ? typed : own);
+    else { const l = armLength(scan.joints), k = sized ? typed / l : l > .3 && l < .9 ? 1 : own / l; if (k === 1) sized = true; ref = M.readSurface(scan.mesh, scan.joints, ALL, { front: scan.front, scale: k }); }
+    const part = (a, b) => ({ lengths: ref.lengths, w: ref.w.slice(a, b), d: ref.d.slice(a, b) }), goal = part(0, NF), test = part(NF);
+    const r = M.fit(arm, goal), was = M.readSurface(arm, arm.joints), now = M.readSurface(r.mesh, r.mesh.joints);
+    const g0 = M.gap(M.readSurface(arm, arm.joints, M.CHECK), test), g1 = M.gap(M.readSurface(r.mesh, r.mesh.joints, M.CHECK), test);
+    show(r.mesh);
+    const cm = x => x ? (x * 100).toFixed(1) : '–', rows = [['Upper arm length', goal.lengths[0], was.lengths[0], now.lengths[0]], ['Forearm length', goal.lengths[1], was.lengths[1], now.lengths[1]]];
+    M.FIT.forEach((s, i) => { const n = M.name(s); rows.push([`${n[0].toUpperCase() + n.slice(1)}, width`, goal.w[i], was.w[i], now.w[i]], [`${n[0].toUpperCase() + n.slice(1)}, depth`, goal.d[i], was.d[i], now.d[i]]); });
+    const notes = [!sized && 'No arm length given, so only the proportions are matched, not the real size.', r.missing.length && `Could not read: ${r.missing.join(', ')}. Those stayed as they were.`, g1 > 8 && `That is a weak match. The usual cause is a ${mode === 'photos' ? 'pink dot off the edge of the arm' : 'joint tapped in the wrong place'}.`, r.limited.length && `Hit the safety limit: ${r.limited.join(', ')}. Check the taps.`].filter(Boolean);
+    $('res').innerHTML = `<div id="score">${g1 === null ? 'Matched, but there was not enough to score it' : `Match ${(100 - g1).toFixed(1)}% <span class="dim">(was ${(100 - g0).toFixed(1)}%)</span>`}</div><p class="dim">Scored at ${M.CHECK.length} places along the arm that the matching never used. It measures width and depth, not skin or muscle detail.</p>${notes.map(n => `<p>${n}</p>`).join('')}<table><tr><th>cm</th><th>Reference</th><th>Before</th><th>Matched</th></tr>${rows.map(x => `<tr><td>${x[0]}</td>${x.slice(1).map(v => `<td>${cm(v)}</td>`).join('')}</tr>`).join('')}</table><p><button class="chip" id="save">Save these numbers</button></p>`;
+    $('save').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ body: $('body').value, part: 'left arm', stations: M.FIT, controls: r.k, score: g1 === null ? null : +(100 - g1).toFixed(2) }, null, 2)], { type: 'application/json' })); a.download = 'arm-match.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+    say(`Done in ${r.rounds} round${r.rounds > 1 ? 's' : ''}.`);
+  } catch (e) { say(`Could not match this: ${e.message}`); }
+}
+
+// The example copies another lab body's arm, so the page can be tried with no photos at all.
+async function example() {
+  const id = $('body').value === 'dante' ? 'cole' : 'dante'; busy = true; refresh(); say('Making the example…');
+  try {
+    const { arm: a } = await fetchArm(id), dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    if (mode === 'scan') { setScan({ pos: a.pos, tri: a.tri }); scan.joints = a.joints; scan.front = [0, 0, 1]; paintScan(); }
+    else for (const v of ['front', 'side']) {
+      const F = M.frames(a.joints)[0], flat = p => v === 'front' ? [p[0], -p[1]] : [dot(p, F.deep), dot(p, F.axis)], pts = []; for (let i = 0; i < a.pos.length; i += 3) pts.push(flat(a.pos.subarray(i, i + 3)));
+      const lo = c => pts.reduce((m, p) => Math.min(m, p[c]), 1e9), hi = c => pts.reduce((m, p) => Math.max(m, p[c]), -1e9), x0 = lo(0), y0 = lo(1), k = 1100 / (hi(1) - y0), at = p => [(p[0] - x0) * k + 250, (p[1] - y0) * k + 50];
+      const c = document.createElement('canvas'); c.width = (hi(0) - x0) * k + 500; c.height = 1200; const x = c.getContext('2d'); x.fillStyle = '#ccd1d5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = x.strokeStyle = '#b0805f'; x.lineWidth = .7;
+      // one at a time: front and back triangles in one path cancel out and leave holes
+      for (let i = 0; i < a.tri.length; i += 3) { const [p, q, r] = [0, 1, 2].map(n => at(pts[a.tri[i + n]])); x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.lineTo(...r); x.closePath(); x.fill(); x.stroke(); }
+      setShot(v, c); shots[v].joints = a.joints.map(j => at(flat(j))); trace(shots[v]);
+    }
+    $('len').value = (armLength(a.joints) * 100).toFixed(1);
+  } catch (e) { busy = false; refresh(); return say(`Could not make the example: ${e.message}`); }
+  busy = false; refresh();
+}
+
+const file = (id, act) => $(id).addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('res').innerHTML = ''; if (arm) show(); try { await act(f); refresh(); } catch (x) { refresh(); say(`Could not open ${f.name}: ${x.message || 'unknown file type'}`); } });
+file('photo', async f => { const v = view; let b; try { b = await createImageBitmap(f); } catch { throw new Error('this browser cannot read that picture. Try a JPG or PNG.'); } setShot(v, b); b.close(); });
+file('scan', async f => { if (f.size > 150e6) throw new Error('it is over 150 MB. Export a smaller version.'); setScan(/\.obj$/i.test(f.name) ? M.readObj(await f.text()) : M.readGlb(await f.arrayBuffer())); });
+$('mPhotos').onclick = () => { mode = 'photos'; refresh(); }; $('mScan').onclick = () => { mode = 'scan'; refresh(); };
+$('vFront').onclick = () => { view = 'front'; refresh(); }; $('vSide').onclick = () => { view = 'side'; refresh(); };
+$('undo').onclick = () => { if (mode === 'photos') { shots[view].joints.pop(); shots[view].edges = null; } else if (scan) { scan.joints.pop(); paintScan(); } refresh(); };
+$('tip').onclick = () => { const p = scan.mesh.pos, q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 3) q.set([p[i], p[i + 2], -p[i + 1]], i); setScan({ ...scan.mesh, pos: q }); refresh(); };
+$('example').onclick = example; $('go').onclick = match; $('body').onchange = load;
+addEventListener('resize', () => { if (mode === 'photos') drawPhoto(); else ref3.draw(); out.draw(); });
+load();
+</script></body></html>
