@@ -161,6 +161,7 @@ export const PLACES = {
       { id: 'b-kitchendoor', x: 2.45, z: -D / 2 + 0.15, ry: 0 },
       // on the counters
       { id: 'shaker',        x: -1.95, y: 1.07, z: -0.85, ry: 0.4, shadow: false },
+      { id: 'b-garnish',     x: -0.95, y: 1.07, z: -0.88, ry: 0, shadow: false },
       { id: 'pintglass',     x: 0.05,  y: 1.07, z: -0.72, ry: 0, shadow: false },
       { id: 'pintglass',     x: 0.14,  y: 1.07, z: -0.8, ry: 1, shadow: false },
       { id: 'pintglass',     x: 0.17,  y: 1.07, z: -0.67, ry: 2, shadow: false },

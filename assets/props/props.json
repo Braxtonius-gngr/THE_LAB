@@ -1048,6 +1048,22 @@
    "desktop": "b-busbin/desktop.glb",
    "mobile": "b-busbin/mobile.glb",
    "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
+  },
+  {
+   "id": "b-garnish",
+   "size": [
+    0.3,
+    0.1,
+    0.151
+   ],
+   "bakeScale": [
+    0.3,
+    0.294,
+    0.25
+   ],
+   "desktop": "b-garnish/desktop.glb",
+   "mobile": "b-garnish/mobile.glb",
+   "source": "prop-lab, 2026-12-24 (own picture and 3D engine)"
   }
  ]
 }
