@@ -88,7 +88,7 @@ python3 -m http.server 8765     # repo root
 
 ## New characters (2026-12-25)
 - [`lab/character.html`](lab/character.html) turns a plain GLB/OBJ of a standing person (an upload or a finished wish) into a lab character. The maths is in [`lab/character.mjs`](lab/character.mjs) (no DOM, no Three.js).
-- How: guess 13 joints from the front outline (the owner can drag them), pose Marco's skin to those joints, copy weights from the nearest skin facing the same way, then straighten everything to Marco's stance. The animation packs were made on his rig, so every clip then plays as it is.
+- How: find 13 joints (the owner can drag them), pose Marco's skin to those joints, copy weights from the nearest skin facing the same way, then straighten everything to Marco's stance. The animation packs were made on his rig, so every clip then plays as it is.
 - Saved characters live in the browser (IndexedDB, [`lab/my-characters.mjs`](lab/my-characters.mjs)), on that device only. They show on the Bodies page and in Match's "from the lab" list. The downloaded file opens on any device.
 - To add one to the repo for good: `node tools/character/add.mjs <file.character.glb>`. This repo is public, so never do that with a real person's likeness without their yes.
 - What the model brings is kept: separate pieces (clothes, hair, glasses; each can be switched off), face shapes, and its own skeleton with fingers. `labNames` reads Mixamo, Unreal, Blender and VRM bone names; a skeleton it can't read falls back to the dots. Loose pieces follow the bone they hang from, or copy Marco's skin.
@@ -98,4 +98,8 @@ python3 -m http.server 8765     # repo root
 - A model with a readable skeleton is made in one go, with no dots.
 - What it doesn't bring is not made up: no garments, face shapes or finger bones are added. A new character has no mind, so it can't live in the world pages yet.
 - Clothes modelled as one piece with the body can't be taken off, and there may be no body under separate ones.
+- Finding the joints: `guess` reads the front outline and was up to 80 cm off with arms raised, hanging or bent. `findJoints` starts from it, tries each arm in twelve positions, and keeps the one where Marco's skin lies closest to the model in 3D. It runs in `lab/joints-worker.mjs` so the page doesn't freeze (2 s on a PC, up to 12 s for a skirt).
+- Joints it isn't sure of come back in `unsure`. The page shows them as yellow question marks and won't make the character until each is dragged or tapped. Legs under a skirt are always marked: they are placed by usual proportions, not seen.
+- Touching limbs: a hanging hand used to be tied to the thigh even with perfect dots (up to 38 cm of stretch). `limbs` now decides which limb a point belongs to by following the surface, not by what is nearest.
+- Tests for both: `node tools/character/joints.mjs` (about 2 min): four lab bodies in eight poses and nine mannequins. The bodies are all men of similar build, so other builds rest on the mannequins only.
 - Test: `node tools/character/test.mjs` (about 30 s, no installs). Not tried yet: a real scan, a real wish model, or a real rigged download.
