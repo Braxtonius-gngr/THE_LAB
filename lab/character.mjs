@@ -154,7 +154,10 @@ export function templateOf(glb) {
   const J = {}, turnOf = {};
   for (const n of names) { const m = glb.world[n], x = unit([m[0], m[1], m[2]]), y = [m[4], m[5], m[6]], z = unit(cross(x, y)); J[n] = glb.joints[n]; turnOf[n] = [...x, ...cross(z, x), ...z]; }
   const slot = glb.names.map(n => names.indexOf(n)), count = glb.pos.length / 3;
-  return { names, up, J, turnOf, pos: glb.pos, tri: glb.tri, who: glb.who.map(w => slot[w]), amt: glb.amt, normal: normals(glb.pos, weld(glb.pos), glb.tri), toes: [0, 1].map(q => toe(glb.pos, J[['Left', 'Right'][q] + 'Foot'])), top: high(glb.pos), count };
+  const who = glb.who.map(w => slot[w]), of = names.map(limbOf), limb = new Uint8Array(count), may = [0, 1, 2, 3, 4].map(() => new Uint8Array(count));
+  // limb: whose skin a point is; may[l]: skin that limb l can copy from, its own and the blended edge next to it
+  for (let i = 0; i < count; i++) { const s = [0, 0, 0, 0, 0]; for (let c = 0; c < 4; c++) s[of[who[i * 4 + c]]] += glb.amt[i * 4 + c]; limb[i] = s.indexOf(Math.max(...s)); s.forEach((w, l) => { if (l === limb[i] || w > .05) may[l][i] = 1; }); }
+  return { names, up, J, turnOf, limb, may, pos: glb.pos, tri: glb.tri, who, amt: glb.amt, normal: normals(glb.pos, weld(glb.pos), glb.tri), toes: [0, 1].map(q => toe(glb.pos, J[['Left', 'Right'][q] + 'Foot'])), top: high(glb.pos), count };
 }
 const high = P => { let y = -1e9; for (let i = 1; i < P.length; i += 3) y = Math.max(y, P[i]); return y; };
 // the tip of a foot: the part of it below the ankle that is furthest from the ankle, seen from above
@@ -180,11 +183,11 @@ function normals(P, one, tri) {
 const MAIN = new Set(POINTS), NEXT = { Arm: 'ForeArm', ForeArm: 'Hand', UpLeg: 'Leg', Leg: 'Foot' };
 const parse = n => { const m = /^(Left|Right)(.*)$/.exec(n); return m ? [m[1], m[2]] : ['', n]; };
 // Every template bone placed in the model, and how each one turned and grew on the way.
-function place(T, mesh, points) {
+function place(T, mesh, points, known = {}) {
   const J = {}, R = {}, S = {}, hipsOf = K => mix(K.LeftUpLeg, K.RightUpLeg, .5), a0 = hipsOf(T.J), a1 = hipsOf(points);
   const trunk = turn(sub(T.J.neck, a0), sub(points.neck, a1)), up = len(sub(points.neck, a1)) / len(sub(T.J.neck, a0));
   const wide = len(sub(points.LeftArm, points.RightArm)) / len(sub(T.J.LeftArm, T.J.RightArm)), body = [wide, up, (wide + up) / 2];
-  const crown = Math.max(.5, (high(mesh.pos) - points.neck[1]) / (T.top - T.J.neck[1])), toes = ['Left', 'Right'].map(s => toe(mesh.pos, points[s + 'Foot']));
+  const crown = Math.max(.5, ((known.top ?? high(mesh.pos)) - points.neck[1]) / (T.top - T.J.neck[1])), toes = ['Left', 'Right'].map((s, q) => known.top === undefined ? toe(mesh.pos, points[s + 'Foot']) : mad(points[s + 'Foot'], sub(T.toes[q], T.J[s + 'Foot']), mesh.height / T.top));
   for (const n of T.names) {
     const [side, b] = parse(n), q = side === 'Right' ? 1 : 0;
     if (/^(neck|Head|head)/.test(n)) { R[n] = I3; S[n] = [crown, crown, crown]; }
@@ -197,6 +200,108 @@ function place(T, mesh, points) {
     else { const p = T.up[n], r = sub(T.J[n], T.J[p]), k = S[p]; J[n] = mad(J[p], rot(R[p], [r[0] * k[0], r[1] * k[1], r[2] * k[2]]), 1); }
   }
   return { J, R, S };
+}
+// ---------- finding the joints by trying the body on ----------
+// guess() only sees the outline, so it is lost when an arm hangs against the body, is raised, or a skirt hides the
+// legs. This puts the template's skin on the model, joint by joint, and keeps the places where the two surfaces lie
+// closest. Every arm is tried from several directions. `unsure` lists joints where another answer fits nearly as
+// well, or where nothing fits well. No randomness: the same model gives the same joints.
+const ARM = ['Arm', 'ForeArm', 'Hand'], LEG = ['UpLeg', 'Leg', 'Foot'], SIDES = ['Left', 'Right'];
+const FITS = .16, LOST = .2;   // 0 is a perfect fit; bodies that were found right stay under .14, and a skirt gives .26 or more
+export function findJoints(T, mesh, o = outline(mesh)) {
+  const H = mesh.height, step = H / 110, FAR = H * .06, first = guess(o), room = field(mesh, step, FAR), top = high(mesh.pos), known = { top };
+  // a thin, even sample of the template's skin, sorted by limb
+  const cell = T.top / 45, seen = new Set(), S = [[], [], [], [], []];
+  for (let i = 0; i < T.count; i++) { const k = `${T.limb[i]},${Math.floor(T.pos[i * 3] / cell)},${Math.floor(T.pos[i * 3 + 1] / cell)},${Math.floor(T.pos[i * 3 + 2] / cell)}`; if (!seen.has(k)) { seen.add(k); S[T.limb[i]].push(i); } }
+  const B = T.names.length, bone = new Float64Array(B * 12), skinOf = S.map(l => { const v = []; for (const i of l) for (let c = 0; c < 4; c++) { const a = T.amt[i * 4 + c], b = T.who[i * 4 + c], j = T.J[T.names[b]]; v.push(a, b, T.pos[i * 3] - j[0], T.pos[i * 3 + 1] - j[1], T.pos[i * 3 + 2] - j[2]); } return Float64Array.from(v); });
+  const within = (x, y, z) => { const c = Math.round(x / o.s) + o.side, r = Math.round(y / o.s) + 1; return full(o, c, r) && z < o.near[r * o.cols + c] && z > o.far[r * o.cols + c]; };
+  // how badly the skin of these limbs lies on the model: mean squared distance, in units of FAR
+  const off = (F, limbs, hidden) => {
+    for (let b = 0; b < B; b++) { const n = T.names[b], R = F.R[n], k = F.S[n], q = F.J[n]; for (let c = 0; c < 9; c++) bone[b * 12 + c] = R[c] * k[c / 3 | 0]; for (let c = 0; c < 3; c++) bone[b * 12 + 9 + c] = q[c]; }
+    let sum = 0, n = 0;
+    for (const l of limbs) { const v = skinOf[l]; for (let i = 0; i < v.length; i += 20) {
+      let x = 0, y = 0, z = 0, w = 0;
+      for (let c = i; c < i + 20; c += 5) { const a = v[c]; if (!a) continue; const m = v[c + 1] * 12, p = v[c + 2], q = v[c + 3], t = v[c + 4]; x += a * (bone[m + 9] + bone[m] * p + bone[m + 3] * q + bone[m + 6] * t); y += a * (bone[m + 10] + bone[m + 1] * p + bone[m + 4] * q + bone[m + 7] * t); z += a * (bone[m + 11] + bone[m + 2] * p + bone[m + 5] * q + bone[m + 8] * t); w += a; }
+      let d = room.far(x / w, y / w, z / w) / FAR; const deep = d > .3 && within(x / w, y / w, z / w); if (hidden) { sum += deep && d > .5 ? 1 : 0; n++; continue; }
+      if (deep && l % 2 === 0) d = .3; sum += d * d; n++;   // legs and trunk may be hidden under clothes
+    } }
+    return sum / n;
+  };
+  // the model's surface that no limb explains: distance to the nearest limb, drawn as sausages
+  const tube = (p, a, b, r) => { const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2], u = p[0] - a[0], v = p[1] - a[1], w = p[2] - a[2], t = Math.max(0, Math.min(1, (u * x + v * y + w * z) / (x * x + y * y + z * z || 1))); return Math.max(0, Math.sqrt((u - t * x) ** 2 + (v - t * y) ** 2 + (w - t * z) ** 2) - r); };
+  const tubes = (P, l) => {
+    const h = mix(P.LeftUpLeg, P.RightUpLeg, .5), k = len(sub(P.neck, h)) / trunk0;
+    if (l === 0) { const w = len(sub(P.LeftArm, P.RightArm)) * .33; return [[h, P.neck, w], [P.neck, [P.neck[0], Math.max(P.neck[1], top - .1 * k), P.neck[2]], Math.max(.1 * k, (top - P.neck[1]) * .3)], [P.LeftArm, P.RightArm, .075 * k]]; }
+    const s = l === 1 || l === 2 ? 'Left' : 'Right', [a, b, c] = (l % 2 ? ARM : LEG).map(n => P[s + n]);
+    return l % 2 ? [[a, b, .055 * k], [b, c, .045 * k], [c, mad(c, unit(sub(c, b)), .17 * k), .04 * k]] : [[a, b, .085 * k], [b, c, .06 * k], [c, [c[0], c[1] * .5, c[2] + .13 * k], .05 * k]];
+  };
+  const trunk0 = len(sub(T.J.neck, mix(T.J.LeftUpLeg, T.J.RightUpLeg, .5))), stray = new Float64Array(room.sample.length * 5);
+  const explain = (P, l, out = stray) => { const t = tubes(P, l); for (let i = 0; i < room.sample.length; i++) { let d = FAR; for (const u of t) { const e = tube(room.sample[i], u[0], u[1], u[2]); if (e < d) d = e; } out[i * 5 + l] = d; } };
+  const left = l => { let sum = 0; const n = room.sample.length; let m = 0; for (let i = 0; i < n; i++) { if (veil && room.sample[i][1] < H * .52) continue; m++; let d = FAR; for (let q = 0; q < 5; q++) if (stray[i * 5 + q] < d) d = stray[i * 5 + q]; d /= FAR; sum += d * d; } return sum / (m || 1); };
+  // people's proportions, as a gentle pull: limb lengths against the trunk, and left against right
+  const L = (J, a, b) => len(sub(J[a], J[b])), want = {}; for (const s of SIDES) for (const [a, b] of Object.entries(NEXT)) want[s + a] = L(T.J, s + a, s + b) / trunk0;
+  const wide = L(T.J, 'LeftArm', 'RightArm') / trunk0, hipw = L(T.J, 'LeftUpLeg', 'RightUpLeg') / trunk0, ln = (a, b) => Math.log(Math.max(a, 1e-3) / b) ** 2;
+  // the outline is good at legs it can see; otherwise stay near the build that was started from
+  const seen0 = !first.assumed.includes('legs'), firm = ['neck', ...SIDES.flatMap(s => LEG.map(n => s + n))]; let start = first.points, hold = 0, veil = false;   // veil: something hides the legs, so only the upper body is fitted
+  const odd = P => {
+    const k = L({ n: P.neck, h: mix(P.LeftUpLeg, P.RightUpLeg, .5) }, 'n', 'h'); let e = 0;
+    for (const s of SIDES) { const u = ['Arm', 'ForeArm', 'UpLeg', 'Leg'].map(a => L(P, s + a, s + NEXT[a])); e += ln(u[0] / u[1], want[s + 'Arm'] / want[s + 'ForeArm']) + ln(u[2] / u[3], want[s + 'UpLeg'] / want[s + 'Leg']) + .5 * ln((u[0] + u[1]) / k, want[s + 'Arm'] + want[s + 'ForeArm']) + .15 * ln((u[2] + u[3]) / k, want[s + 'UpLeg'] + want[s + 'Leg']); }
+    for (const a of ['Arm', 'ForeArm', 'UpLeg', 'Leg']) e += .7 * ln(L(P, 'Left' + a, 'Left' + NEXT[a]), L(P, 'Right' + a, 'Right' + NEXT[a]));
+    const mid = (P.LeftArm[0] + P.RightArm[0]) / 2; for (const n of firm) e += hold * (((P[n][0] - start[n][0]) / H) ** 2 + ((P[n][1] - start[n][1]) / H) ** 2); return .25 * (e + .5 * ln(L(P, 'LeftArm', 'RightArm') / k, wide) + .15 * ln((top - P.neck[1]) / k, (T.top - T.J.neck[1]) / trunk0) + .3 * ln(L(P, 'LeftUpLeg', 'RightUpLeg') / k, hipw) + 8 * ((mid - P.neck[0]) / k) ** 2 + 4 * ((P.LeftArm[1] + P.RightArm[1] - 2 * P.neck[1]) / 2 / k - (T.J.LeftArm[1] - T.J.neck[1]) / trunk0) ** 2);
+  };
+  const cost = (P, limbs) => { const F = place(T, mesh, P, known); for (const l of limbs) explain(P, l); return off(F, limbs) + 2 * left() + odd(P); };
+  // walk each number up and down in ever smaller steps while that helps
+  const settle = (P, moves, limbs, from, to) => {
+    let P1 = P, e = cost(P1, limbs);
+    for (let d = from; d >= to; d /= 2) for (let again = true, n = 0; again && n < 6; n++) { again = false; for (const m of moves) for (const sgn of [1, -1]) { const Q = m(P1, d * sgn * H), f = cost(Q, limbs); if (f < e - 1e-6) { P1 = Q; e = f; again = true; } } }
+    cost(P1, limbs); return { P: P1, e };
+  };
+  const shift = (names, axis, mirror) => (P, d) => { const Q = { ...P }; for (const n of names) { const p = [...P[n]]; p[axis] += mirror && n.startsWith('Right') ? -d : d; Q[n] = p; } return Q; };
+  const both = a => SIDES.map(s => s + a), all = [...ARM, ...LEG].flatMap(both), armsOf = s => ARM.map(a => s + a), legsOf = s => LEG.map(a => s + a);
+  // the trunk and legs first, from the outline and from three usual builds
+  const xs = []; for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) if (full(o, c, r)) xs.push(c); xs.sort((a, b) => a - b); const middle = (xs[xs.length >> 1] - o.side) * o.s;
+  const build = (neck, hip) => {
+    const k = (neck - hip) * H / (T.J.neck[1] - T.J.LeftUpLeg[1]), P = {}, c = middle; for (const n of POINTS) { const j = T.J[n]; P[n] = [c + j[0] * k, neck * H + (j[1] - T.J.neck[1]) * k, 0]; }
+    for (const s of SIDES) { const u = hip * H; P[s + 'Leg'][1] = u * .56; P[s + 'Foot'][1] = u * .1; for (const n of LEG) P[s + n] = inside(o, P[s + n][0], P[s + n][1]); for (const n of ['Arm']) P[s + n] = inside(o, P[s + n][0], P[s + n][1]); for (const n of ['ForeArm', 'Hand']) P[s + n][2] = P[s + 'Arm'][2]; } P.neck = inside(o, c, neck * H); return P;
+  };
+  const trunkMoves = [shift(POINTS, 0), shift(['neck', ...both('Arm'), ...both('ForeArm'), ...both('Hand')], 1), shift(both('UpLeg'), 1), shift(both('Leg'), 1), shift(both('Foot'), 1), shift(['neck'], 1), shift([...both('Arm'), ...both('ForeArm'), ...both('Hand')], 0, true), shift(both('UpLeg'), 0, true), shift(both('Leg'), 0, true), shift(both('Foot'), 0, true), shift(both('Arm'), 1)];
+  const body = P => { const F = place(T, mesh, P, known); for (const l of [1, 3]) for (let i = 0; i < room.sample.length; i++) stray[i * 5 + l] = FAR; return F; };
+  const attempt = (from, w) => {
+    start = from; hold = w; body(from); let P = settle(from, trunkMoves, veil ? [0] : [0, 2, 4], .03, .008).P; const rivals = {};
+    // then each arm, starting from hanging, out to the side, raised, and with the hand on the hip
+    for (const [q, s] of SIDES.entries()) {
+      const dir = q ? -1 : 1, l = q ? 3 : 1, k = len(sub(P.neck, mix(P.LeftUpLeg, P.RightUpLeg, .5))), a = want[s + 'Arm'] * k, f = want[s + 'ForeArm'] * k, tries = [], P0 = P;
+      const aim = (u, v) => { const Q = { ...P0 }, A = P0[s + 'Arm'], at = (p, d, w) => { const t = w * Math.PI / 180; return [p[0] + dir * d * Math.sin(t), p[1] - d * Math.cos(t), p[2]]; }; Q[s + 'ForeArm'] = at(A, a, u); Q[s + 'Hand'] = at(Q[s + 'ForeArm'], f, v); for (const n of ['ForeArm', 'Hand']) Q[s + n] = inside(o, Q[s + n][0], Q[s + n][1]); return Q; };
+      const moves = [...[0, 1, 2].map(x => shift([s + 'Hand'], x)), ...[0, 1, 2].map(x => shift([s + 'ForeArm', s + 'Hand'], x)), ...[0, 1, 2].map(x => shift([s + 'ForeArm'], x)), ...[0, 1].map(x => shift(armsOf(s), x))];
+      for (const [u, v] of [[2, 0], [15, 10], [35, 35], [60, 60], [90, 90], [120, 120], [150, 150], [172, 172], [50, -40], [30, 100], [90, 170]]) { const Q = aim(u, v); tries.push({ P: Q, e: cost(Q, [l]) }); }
+      const Q0 = { ...P0 }; for (const n of armsOf(s)) Q0[n] = first.points[n]; tries.push({ P: Q0, e: cost(Q0, [l]) });
+      rivals[s] = tries.sort((x, y) => x.e - y.e).slice(0, 4).map(t => settle(t.P, moves, [l], .03, .006)).sort((x, y) => x.e - y.e); P = rivals[s][0].P; cost(P, [l]);
+    }
+    const fine = [...trunkMoves, ...all.flatMap(n => [0, 1, 2].map(x => shift([n], x)))], every = veil ? [0, 1, 3] : [0, 1, 2, 3, 4]; for (const l of every) explain(P, l); P = settle(P, fine, every, .012, .003).P; hold = 0; return { P, e: cost(P, every), rivals };
+  };
+  // the outline's own answer is kept unless it fits badly and another build fits clearly better
+  let best = attempt(first.points, seen0 ? 30 : 10); if (!seen0 || best.e > FITS) for (const b of [[.845, .5], [.76, .42], [.68, .33]]) { if (best.e < .08) break; const x = attempt(build(...b), 10); if (x.e < best.e * .85) best = x; }
+  const doubt = new Set();
+  if (best.e > LOST) { veil = true; best = attempt(build(.845, .5), 60); for (const n of [...legsOf('Left'), ...legsOf('Right')]) doubt.add(n); }
+  // what to doubt: everything after a poor fit, a limb that does not lie on the model, and joints where a rather different answer is about as good
+  const { P, rivals } = best, F = place(T, mesh, P, known), names = l => l ? (l % 2 ? armsOf : legsOf)(SIDES[l > 2 ? 1 : 0]) : ['neck'], apart = (A, B, n) => Math.hypot(A[n][0] - B[n][0], A[n][1] - B[n][1]) / H;
+  if (best.e > LOST) for (const n of POINTS) doubt.add(n);
+  for (const l of [1, 2, 3, 4]) if (off(F, [l]) > .12) for (const n of names(l)) doubt.add(n);
+  for (const s of SIDES) for (const r of rivals[s].slice(1)) if (r.e - rivals[s][0].e < .01) for (const n of armsOf(s)) if (apart(r.P, rivals[s][0].P, n) > .1) doubt.add(n);
+  return { points: P, unsure: POINTS.filter(n => doubt.has(n)), fit: best.e };
+}
+// How far any spot is from the model's surface, up to `most`, read from boxes of size s. sample: spots spread evenly over the surface.
+function field(mesh, s, most) {
+  const { pos, tri } = mesh, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]); }
+  const pad = Math.ceil(most / s) + 1, n = lo.map((v, k) => Math.ceil((hi[k] - v) / s) + 1 + 2 * pad), D = new Float32Array(n[0] * n[1] * n[2]).fill(most), at0 = lo.map(v => v - pad * s), ix = (x, y, z) => (z * n[1] + y) * n[0] + x;
+  const mark = (x, y, z) => { D[ix(Math.round((x - at0[0]) / s), Math.round((y - at0[1]) / s), Math.round((z - at0[2]) / s))] = 0; };
+  for (let t = 0; t < tri.length; t += 3) { const a = at(pos, tri[t]), b = at(pos, tri[t + 1]), c = at(pos, tri[t + 2]), k = Math.max(1, Math.ceil(Math.max(len(sub(a, b)), len(sub(a, c)), len(sub(b, c))) / s)); for (let i = 0; i <= k; i++) for (let j = 0; j <= k - i; j++) { const u = i / k, v = j / k, w = 1 - u - v; mark(a[0] * w + b[0] * u + c[0] * v, a[1] * w + b[1] * u + c[1] * v, a[2] * w + b[2] * u + c[2] * v); } }
+  const thin = new Set(), sample = []; for (let z = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++) if (!D[ix(x, y, z)]) { const k = `${x >> 2},${y >> 2},${z >> 2}`; if (!thin.has(k)) { thin.add(k); sample.push([at0[0] + x * s, at0[1] + y * s, at0[2] + z * s]); } }
+  // two sweeps, there and back, each box asking the thirteen neighbours already done
+  const near = []; for (let z = -1; z <= 0; z++) for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (z < 0 || y < 0 || (y === 0 && x < 0)) near.push([(z * n[1] + y) * n[0] + x, Math.hypot(x, y, z) * s]);
+  for (const way of [1, -1]) for (let zz = 1; zz < n[2] - 1; zz++) for (let yy = 1; yy < n[1] - 1; yy++) for (let xx = 1; xx < n[0] - 1; xx++) { const i = way > 0 ? ix(xx, yy, zz) : ix(n[0] - 1 - xx, n[1] - 1 - yy, n[2] - 1 - zz); let d = D[i]; for (const [k, l] of near) { const e = D[i + k * way] + l; if (e < d) d = e; } D[i] = d; }
+  const far = (x, y, z) => { const a = Math.round((x - at0[0]) / s), b = Math.round((y - at0[1]) / s), c = Math.round((z - at0[2]) / s); return a < 0 || b < 0 || c < 0 || a >= n[0] || b >= n[1] || c >= n[2] ? most : D[ix(a, b, c)]; };
+  return { far, sample };
 }
 function skin(P, who, amt, move) {
   const n = P.length / 3, out = new Float64Array(n * 3);
@@ -211,24 +316,22 @@ function follow(T, F, mesh, one, N) {
   const M = normals(posed, weld(posed), T.tri), cell = .03, box = new Map(), key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + z + 512, g = x => Math.floor(x / cell);
   for (let i = 0; i < T.count; i++) { const k = key(g(posed[i * 3]), g(posed[i * 3 + 1]), g(posed[i * 3 + 2])); const l = box.get(k); if (l) l.push(i); else box.set(k, [i]); }
   const n = one.length, W = new Float32Array(n * B), KEEP = 6, first = []; for (let i = 0; i < n; i++) if (one[i] === i) first.push(i);
+  // how far point i is from skin point t; facing the other way counts as up to 13 cm further
+  const away = (i, t) => (posed[t * 3] - mesh.pos[i * 3]) ** 2 + (posed[t * 3 + 1] - mesh.pos[i * 3 + 1]) ** 2 + (posed[t * 3 + 2] - mesh.pos[i * 3 + 2]) ** 2 + .008 * (1 - (M[t * 3] * N[i * 3] + M[t * 3 + 1] * N[i * 3 + 1] + M[t * 3 + 2] * N[i * 3 + 2]));
+  // the skin around point i, one shell of boxes after another, until enough(shell) says stop
+  const around = (i, take, enough) => {
+    const gx = g(mesh.pos[i * 3]), gy = g(mesh.pos[i * 3 + 1]), gz = g(mesh.pos[i * 3 + 2]);
+    for (let r = 0; r < 40 && !enough(r); r++) for (let u = -r; u <= r; u++) for (let v = -r; v <= r; v++) for (let w = -r; w <= r; w += Math.max(Math.abs(u), Math.abs(v)) === r ? 1 : 2 * r || 1) { const l = box.get(key(gx + u, gy + v, gz + w)); if (l) for (const t of l) take(t, away(i, t)); }
+  };
+  const near = new Map(first.map(i => [i, new Set()]));
+  for (let t = 0; t < mesh.tri.length; t += 3) { const v = [one[mesh.tri[t]], one[mesh.tri[t + 1]], one[mesh.tri[t + 2]]]; for (let k = 0; k < 3; k++) { near.get(v[k]).add(v[(k + 1) % 3]); near.get(v[k]).add(v[(k + 2) % 3]); } }
+  const limb = limbs(first, near, mesh, T, around);
   for (const i of first) {
-    const x = mesh.pos[i * 3], y = mesh.pos[i * 3 + 1], z = mesh.pos[i * 3 + 2], a = N[i * 3], b = N[i * 3 + 1], c = N[i * 3 + 2], gx = g(x), gy = g(y), gz = g(z), top = [];
-    for (let r = 0; r < 40; r++) {
-      if (top.length === KEEP && top[0].d < ((r - 1) * cell) ** 2) break;
-      for (let u = -r; u <= r; u++) for (let v = -r; v <= r; v++) for (let w = -r; w <= r; w += Math.max(Math.abs(u), Math.abs(v)) === r ? 1 : 2 * r || 1) {
-        const l = box.get(key(gx + u, gy + v, gz + w)); if (!l) continue;
-        for (const t of l) {
-          const d = (posed[t * 3] - x) ** 2 + (posed[t * 3 + 1] - y) ** 2 + (posed[t * 3 + 2] - z) ** 2 + .008 * (1 - (M[t * 3] * a + M[t * 3 + 1] * b + M[t * 3 + 2] * c));
-          if (top.length === KEEP && d >= top[KEEP - 1].d) continue;
-          let q = top.length; while (q && top[q - 1].d > d) q--; top.splice(q, 0, { d, t }); if (top.length > KEEP) top.pop();
-        }
-      }
-    }
+    const top = [], ok = T.may[limb[i]];
+    around(i, (t, d) => { if (!ok[t] || top.length === KEEP && d >= top[KEEP - 1].d) return; let q = top.length; while (q && top[q - 1].d > d) q--; top.splice(q, 0, { d, t }); if (top.length > KEEP) top.pop(); }, r => top.length === KEEP && top[0].d < ((r - 1) * cell) ** 2);
     let sum = 0; for (const { d, t } of top) { const f = 1 / (d + 1e-5); sum += f; for (let k = 0; k < 4; k++) if (T.amt[t * 4 + k]) W[i * B + T.who[t * 4 + k]] += f * T.amt[t * 4 + k]; }
     if (sum) for (let k = 0; k < B; k++) W[i * B + k] /= sum;
   }
-  const near = new Map(first.map(i => [i, new Set()]));
-  for (let t = 0; t < mesh.tri.length; t += 3) { const v = [one[mesh.tri[t]], one[mesh.tri[t + 1]], one[mesh.tri[t + 2]]]; for (let k = 0; k < 3; k++) { near.get(v[k]).add(v[(k + 1) % 3]); near.get(v[k]).add(v[(k + 2) % 3]); } }
   stray(W, B, T, first, near);
   for (let turns = 0; turns < 6; turns++) { const old = W.slice(); for (const i of first) { const l = near.get(i); if (!l.size) continue; for (let k = 0; k < B; k++) { let s = 0; for (const j of l) s += old[j * B + k]; W[i * B + k] = old[i * B + k] * .5 + s / l.size * .5; } } }
   // four bones a point, the most a GLB holds
@@ -237,10 +340,28 @@ function follow(T, F, mesh, one, N) {
   for (let i = 0; i < n; i++) if (one[i] !== i) for (let c = 0; c < 4; c++) { who[i * 4 + c] = who[one[i] * 4 + c]; amt[i * 4 + c] = amt[one[i] * 4 + c]; }
   return { who, amt };
 }
+// Which limb each point belongs to: 0 trunk and head, 1 left arm, 2 left leg, 3 right arm, 4 right leg. Where two
+// limbs touch, being near says little: the palm is as near to the thigh as the thigh is. So only points that are
+// clearly one or the other are decided by nearness, and the rest join whichever they reach first along the surface.
+const limbOf = n => { const [s, b] = parse(n); return !s || b === 'Shoulder' ? 0 : (/Arm|Hand/.test(b) ? 1 : 2) + (s === 'Left' ? 0 : 2); };
+function limbs(first, near, mesh, T, around) {
+  const out = new Int8Array(mesh.pos.length / 3).fill(-1), cost = new Float64Array(out.length).fill(1e9), heap = [];
+  const push = (d, i) => { let k = heap.length; heap.push([d, i]); while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; for (let k = 0; ;) { let c = 2 * k + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[k][0] <= heap[c][0]) break; [heap[c], heap[k]] = [heap[k], heap[c]]; k = c; } } return top; };
+  const lean = new Map();
+  for (const i of first) {
+    const d = [1e9, 1e9, 1e9, 1e9, 1e9]; let best = 1e9;
+    around(i, (t, x) => { const l = T.limb[t]; if (x < d[l]) { d[l] = x; if (x < best) best = x; } }, r => best < 1e9 && ((r - 1) * .03) ** 2 > best * 4);
+    const l = d.indexOf(best), rival = Math.min(...d.filter((_, k) => k !== l)); lean.set(i, l); if (rival > best * 4 + 1e-4) { cost[i] = 0; push(0, i); out[i] = l; }
+  }
+  while (heap.length) { const [d, i] = pop(); if (d > cost[i]) continue; for (const j of near.get(i)) { const e = d + Math.hypot(mesh.pos[i * 3] - mesh.pos[j * 3], mesh.pos[i * 3 + 1] - mesh.pos[j * 3 + 1], mesh.pos[i * 3 + 2] - mesh.pos[j * 3 + 2]); if (e < cost[j] - 1e-9) { cost[j] = e; out[j] = out[i]; push(e, j); } } }
+  for (const i of first) if (out[i] < 0) out[i] = lean.get(i);   // a loose piece with nothing clear about it
+  return out;
+}
 // A hand hanging by the hip can pick up a patch of thigh, or the other way round. Patches cut off from the
 // rest of their own limb are handed to whatever surrounds them.
 function stray(W, B, T, first, near) {
-  const limb = T.names.map(n => { const [s, b] = parse(n); return !s || b === 'Shoulder' ? 0 : (/Arm|Hand/.test(b) ? 1 : 2) + (s === 'Left' ? 0 : 2); });
+  const limb = T.names.map(limbOf);
   const of = new Map(); for (const i of first) { const s = [0, 0, 0, 0, 0]; for (let k = 0; k < B; k++) s[limb[k]] += W[i * B + k]; of.set(i, s.indexOf(Math.max(...s))); }
   const done = new Set(), groups = [];
   for (const i of first) { if (done.has(i)) continue; const l = [i], g = of.get(i); done.add(i); for (let q = 0; q < l.length; q++) for (const j of near.get(l[q])) if (!done.has(j) && of.get(j) === g) { done.add(j); l.push(j); } groups.push({ g, l }); }
@@ -357,6 +478,8 @@ export function rigBest(T, mesh, S, lab = {}) {
 }
 
 // ---------- does each part bend well? ----------
+// the dots to look at when a part does not
+export const BLAME = { Head: ['neck'], Body: ['neck', 'LeftArm', 'RightArm', 'LeftUpLeg', 'RightUpLeg'], Arms: ['LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm'], Hands: ['LeftHand', 'RightHand', 'LeftForeArm', 'RightForeArm'], Legs: ['LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot'] };
 export const PARTS = ['Head', 'Body', 'Arms', 'Hands', 'Legs'];
 const partOf = n => /^(neck|[Hh]ead)/.test(n) ? 'Head' : /Hand/.test(n) ? 'Hands' : /Leg|Foot|Toe/.test(n) ? 'Legs' : /Arm|Shoulder/.test(n) ? 'Arms' : 'Body';
 const partsOf = (T, { who, amt }) => { const of = T.names.map(n => PARTS.indexOf(partOf(n))), out = new Uint8Array(who.length / 4); for (let i = 0; i < out.length; i++) { const s = [0, 0, 0, 0, 0]; for (let c = 0; c < 4; c++) s[of[who[i * 4 + c]]] += amt[i * 4 + c]; out[i] = s.indexOf(Math.max(...s)); } return out; };

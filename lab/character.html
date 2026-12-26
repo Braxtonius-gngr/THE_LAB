@@ -28,7 +28,7 @@
   #dots{position:absolute;inset:0;pointer-events:none}
   .dot{position:absolute;width:44px;height:44px;margin:-22px;padding:0;border:0;background:none;pointer-events:auto;touch-action:none;cursor:grab}
   .dot::after{content:"";position:absolute;inset:14px;border-radius:50%;background:#7ccfff;border:2px solid #0b2230}
-  .dot.r::after{background:#ff9fc0;border-color:#3a0e1e} .dot:focus-visible{outline:2px solid #fff;border-radius:50%}
+  .dot.r::after{background:#ff9fc0;border-color:#3a0e1e} .dot.ask::after{content:"?";inset:9px;background:#ffd23f;border-color:#3a2c00;color:#1b1a18;font:700 16px/22px system-ui,sans-serif;text-align:center} .dot:focus-visible{outline:2px solid #fff;border-radius:50%}
   .mine{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)} .mine b{flex:1;min-width:120px;font-weight:500}
   h2{font-size:15px;margin:20px 0 4px}
 </style></head><body>
@@ -44,6 +44,7 @@
   <label class="chip"><input type="checkbox" id="both" checked style="margin-right:8px">Move both sides</label>
   <label>Height <input type="number" id="height" min="50" max="260" step="1" value="178"> cm</label>
   <label class="chip" id="ownBar" hidden><input type="checkbox" id="own" checked style="margin-right:8px">Use its own skeleton</label>
+  <button class="chip" id="right" hidden>The marked dots are right</button>
   <button class="chip go" id="make">Make character</button>
 </div>
 <main>
@@ -77,7 +78,7 @@ import { listMine, saveMine, removeMine, download } from './my-characters.mjs';
 
 const $ = id => document.getElementById(id), say = t => { $('step').textContent = t; }, loader = new GLTFLoader();
 const nice = n => { const m = /^(Left|Right)(.*)/.exec(n); return m ? `${m[1]} ${C.LABEL[m[2]]}` : 'Base of the neck'; };
-let own = null, choice = {}, off = { face: false, pieces: [] }, src = null, mesh = null, grid = null, points = null, quarter = 0, tip = 0, made = null, busy = false, from = 'upload', template = null, packs = null, turnNo = 0;
+let own = null, choice = {}, off = { face: false, pieces: [] }, src = null, mesh = null, grid = null, points = null, quarter = 0, tip = 0, made = null, busy = false, unsure = new Set(), from = 'upload', template = null, packs = null, turnNo = 0;
 
 // ---------- the two views ----------
 let left, right;
@@ -93,7 +94,7 @@ let scale = 1;   // pixels per metre in the left view
 function drawLeft() {
   const [w, h] = left.size(); if (!w || !h) return; const H = mesh?.height || 1.8, half = mesh ? mesh.half : .5; scale = Math.min(h / (H * 1.12), w / (half * 2.12));
   Object.assign(left.cam, { left: -w / 2 / scale, right: w / 2 / scale, top: h / 2 / scale, bottom: -h / 2 / scale }); left.cam.position.set(0, H / 2, 20); left.cam.updateProjectionMatrix(); left.r.render(left.scene, left.cam);
-  for (const d of $('dots').children) { const p = points[d.dataset.n]; d.style.left = `${w / 2 + p[0] * scale}px`; d.style.top = `${h / 2 - (p[1] - H / 2) * scale}px`; }
+  if (points) for (const d of $('dots').children) { const p = points[d.dataset.n]; d.style.left = `${w / 2 + p[0] * scale}px`; d.style.top = `${h / 2 - (p[1] - H / 2) * scale}px`; }
 }
 function showLeft() {
   wipe(left.g); if (!mesh) return; const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(mesh.pos, 3)); g.setIndex(new T.BufferAttribute(mesh.tri, 1)); g.computeVertexNormals();
@@ -101,12 +102,12 @@ function showLeft() {
 }
 function dots() {
   $('dots').replaceChildren(...(points && !ownOn() ? C.POINTS : []).map(n => {
-    const d = document.createElement('button'); d.className = 'dot' + (n.startsWith('Right') ? ' r' : ''); d.dataset.n = n; d.title = nice(n); d.setAttribute('aria-label', `${nice(n)}: drag, or use the arrow keys`);
+    const d = document.createElement('button'); d.className = 'dot' + (n.startsWith('Right') ? ' r' : '') + (unsure.has(n) ? ' ask' : ''); d.dataset.n = n; d.title = nice(n); d.setAttribute('aria-label', `${nice(n)}${unsure.has(n) ? ', not sure about this one' : ''}: drag, or use the arrow keys`);
     let at = null;
     d.onpointerdown = e => { if (busy) return; d.setPointerCapture(e.pointerId); at = [e.clientX, e.clientY, ...points[n]]; say(`${nice(n)}: put it in the middle of the joint.`); };
     d.onpointermove = e => { if (at) move(n, at[2] + (e.clientX - at[0]) / scale, at[3] - (e.clientY - at[1]) / scale); };
-    d.onpointerup = d.onpointercancel = () => { if (at) { at = null; ready(); } };
-    d.onkeydown = e => { const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (!k || busy) return; e.preventDefault(); move(n, points[n][0] + k[0] * .005, points[n][1] + k[1] * .005); };
+    d.onpointerup = d.onpointercancel = () => { if (at) { at = null; checked(n); } };
+    d.onkeydown = e => { const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (!k || busy) return; e.preventDefault(); move(n, points[n][0] + k[0] * .005, points[n][1] + k[1] * .005); checked(n); };
     return d;
   })); drawLeft();
 }
@@ -116,35 +117,51 @@ function move(n, x, y) {
   if (o && $('both').checked) points[o] = C.inside(grid, points[o][0] - dx, points[o][1] + dy);
   drawLeft();
 }
+// a marked dot counts as looked at once it is touched, together with its twin when both sides move as one
+function checked(n) {
+  const twin = n.startsWith('Left') ? 'Right' + n.slice(4) : n.startsWith('Right') ? 'Left' + n.slice(5) : null;
+  for (const k of [n, $('both').checked && twin]) if (k && unsure.delete(k)) for (const d of $('dots').children) if (d.dataset.n === k) { d.classList.remove('ask'); d.setAttribute('aria-label', `${nice(k)}: drag, or use the arrow keys`); }
+  refresh(); ready();
+}
+const spots = l => [...new Set(l.map(n => C.LABEL[n.replace(/^(Left|Right)/, '')] + (n === 'neck' ? '' : 's')))].join(', ').replace(/, ([^,]*)$/, ' and $1');
 const words = l => l.map(x => x.toLowerCase()).join(' and ');
 const ownOn = () => !!own && $('own').checked;
-const ready = () => say(ownOn() ? `This model brings its own skeleton${own.fingers ? ', fingers included' : ''}, so there are no dots to place. Press Make character.` : points ? 'Check the dots: neck, shoulders, elbows, wrists, hips, knees, ankles. Drag any that are off, then press Make character.' : 'Choose a model to start.');
+const ready = () => say(ownOn() ? `This model brings its own skeleton${own.fingers ? ', fingers included' : ''}, so there are no dots to place. Press Make character.` : points && unsure.size ? `The yellow dots are a guess (${spots([...unsure])}). Drag each onto its joint, or tap it if it is right.` : points ? 'Check the dots: neck, shoulders, elbows, wrists, hips, knees, ankles. Drag any that are off, then press Make character.' : 'Choose a model to start.');
 
 // ---------- opening a model ----------
-function setUp(findAgain = true) {
+let worker = null, asks = 0;
+async function find() {
+  const T0 = await skeleton(), m = { pos: mesh.pos, tri: mesh.tri, height: mesh.height };
+  try {
+    worker ||= new Worker(new URL('./joints-worker.mjs', import.meta.url), { type: 'module' }); const id = ++asks, w = worker;
+    return await new Promise((ok, no) => { w.onmessage = ({ data }) => { if (data.id === id) data.oops ? no(new Error(data.oops)) : ok(data); }; w.onerror = () => no(new Error('worker')); w.postMessage({ id, template: T0, mesh: m }); });
+  } catch { worker?.terminate(); worker = null; return C.findJoints(T0, m, grid); }   // a browser without module workers does it here
+}
+async function setUp(findAgain = true) {
   const typed = parseFloat($('height').value) / 100, height = typed >= .5 && typed <= 2.6 ? typed : 1.78; if (ownOn()) ({ quarter, tip } = C.upright(own));
   mesh = C.stand(src, { height, quarter, tip }); mesh.half = 0; for (let i = 0; i < mesh.pos.length; i += 3) mesh.half = Math.max(mesh.half, Math.abs(mesh.pos[i])); mesh.half += .04;
   const old = points && !findAgain ? points : null, was = old && grid.height; grid = C.outline(mesh);
   if (ownOn()) points = C.ownPoints(own, mesh);
   else if (old) points = Object.fromEntries(Object.entries(old).map(([k, p]) => [k, p.map(x => x * height / was)]));
-  else { const q = C.guess(grid); points = q.points; if (q.assumed.length) setTimeout(() => say(`Could not make out the ${q.assumed.join(' and ')}, so those dots are only a rough guess. Drag them onto the joints. If the model is lying down or side-on, press Tip it over or Turn it.`)); }
-  showLeft(); dots(); refresh(); ready();
+  else { points = null; dots(); showLeft(); say('Looking for the joints… this can take a while on a phone.'); await new Promise(r => setTimeout(r, 30)); const q = await find(); points = q.points; unsure = new Set(q.unsure); }
+  if (ownOn()) unsure.clear(); showLeft(); dots(); refresh(); ready();
+  if (unsure.size === C.POINTS.length) say('This model is hard to make out, so every dot is only a rough guess. If it is lying down or side-on, press Tip it over or Turn it. Otherwise drag each yellow dot onto its joint.');
 }
-function setModel(m, label, kind) {
+async function setModel(m, label, kind) {
   if (m.tri.length > 3e6) throw new Error('it has over a million triangles. Export a lighter version');
-  src = m; own = C.ownSkeleton(m); $('own').checked = true; choice = {}; off = { face: false, pieces: [] }; from = kind; quarter = tip = 0; points = null; clearMade(); $('name').value = label; setUp();
+  src = m; own = C.ownSkeleton(m); $('own').checked = true; choice = {}; off = { face: false, pieces: [] }; from = kind; quarter = tip = 0; points = null; clearMade(); $('name').value = label; unsure.clear(); await setUp();
 }
 async function openGlb(buf, label, kind) {
   const note = C.about(buf);
-  if (note) { off = { face: !!note.off?.face, pieces: [...(note.off?.pieces || [])].map(String) }; made = { glb: new Uint8Array(buf), heightM: +note.heightM || 0, source: String(note.source || 'upload') }; own = src = mesh = points = null; wipe(left.g); dots(); left.r.render(left.scene, left.cam); $('name').value = String(note.name || label).slice(0, 40); await preview(); say('This file is already a character. Switch parts on or off, then save it to keep it on this device.'); return; }
-  setModel(M.readGlb(buf, { all: true }), label, kind); if (ownOn()) { say('It has its own skeleton. Making the character…'); await new Promise(r => setTimeout(r, 30)); await make(); }
+  if (note) { off = { face: !!note.off?.face, pieces: [...(note.off?.pieces || [])].map(String) }; made = { glb: new Uint8Array(buf), heightM: +note.heightM || 0, source: String(note.source || 'upload') }; own = src = mesh = points = null; unsure.clear(); wipe(left.g); dots(); left.r.render(left.scene, left.cam); $('name').value = String(note.name || label).slice(0, 40); await preview(); say('This file is already a character. Switch parts on or off, then save it to keep it on this device.'); return; }
+  await setModel(M.readGlb(buf, { all: true }), label, kind); if (ownOn()) { say('It has its own skeleton. Making the character…'); await new Promise(r => setTimeout(r, 30)); await make(); }
 }
 const tidy = n => n.replace(/\.(character\.)?(glb|obj)$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 40);
 async function busyWith(text, act, oops) {
   if (busy) return; busy = true; refresh(); say(text); let bad = ''; await new Promise(r => setTimeout(r, 30));   // let the message show first
   try { await act(); } catch (e) { bad = `${oops}: ${e.message || 'unknown problem'}`; } busy = false; refresh(); if (bad) say(bad);
 }
-$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('wish').value = ''; busyWith('Opening it…', async () => { if (f.size > 150e6) throw new Error('it is over 150 MB. Export a smaller version'); if (/\.obj$/i.test(f.name)) setModel(M.readObj(await f.text()), tidy(f.name), 'upload'); else await openGlb(await f.arrayBuffer(), tidy(f.name), 'upload'); }, `Could not open ${f.name}`); };
+$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('wish').value = ''; busyWith('Opening it…', async () => { if (f.size > 150e6) throw new Error('it is over 150 MB. Export a smaller version'); if (/\.obj$/i.test(f.name)) await setModel(M.readObj(await f.text()), tidy(f.name), 'upload'); else await openGlb(await f.arrayBuffer(), tidy(f.name), 'upload'); }, `Could not open ${f.name}`); };
 $('example').onclick = () => { $('wish').value = ''; $('height').value = 178; busyWith('Opening the example…', () => setModel(C.mannequin(), 'Mannequin', 'example'), 'Could not make the example'); };
 let wishes = [];
 (async () => {
@@ -152,13 +169,20 @@ let wishes = [];
   $('wish').replaceChildren(new Option(note, ''), ...wishes.map((w, i) => new Option(String(w.prompt || 'Untitled').slice(0, 40), i)));
 })();
 $('wish').onchange = e => { const w = wishes[+e.target.value]; if (e.target.value === '' || !w) return; busyWith('Loading that model…', async () => { const r = await fetch(w.glb_url); if (!r.ok) throw new Error(`file not found (${r.status})`); await openGlb(await r.arrayBuffer(), String(w.prompt || 'Wish').slice(0, 40), 'wish'); }, 'Could not load that model'); };
-$('turn').onclick = () => { quarter = (quarter + 1) % 4; setUp(); }; $('tip').onclick = () => { tip = (tip + 1) % 4; setUp(); }; $('again').onclick = () => setUp(); $('own').onchange = () => { points = null; clearMade(); setUp(); if (ownOn()) $('make').click(); }; $('height').onchange = () => { if (src) setUp(false); };
+const look = f => busyWith('Looking for the joints…', async () => { f?.(); await setUp(); }, 'Could not find the joints');
+$('turn').onclick = () => look(() => { quarter = (quarter + 1) % 4; }); $('tip').onclick = () => look(() => { tip = (tip + 1) % 4; }); $('again').onclick = () => look(); $('own').onchange = async () => { await look(() => { points = null; clearMade(); }); if (ownOn()) $('make').click(); }; $('height').onchange = () => { if (src && !busy) setUp(false); };
+$('right').onclick = () => { unsure.clear(); dots(); refresh(); ready(); };
 
 // ---------- making and showing the character ----------
-async function make() {
+async function skeleton() {
   if (!template) { const r = await fetch('../assets/bodies/adult-base-01/mobile.glb'); if (!r.ok) throw new Error(`the lab skeleton did not load (${r.status})`); template = C.templateOf(M.readGlb(await r.arrayBuffer())); }
+  return template;
+}
+async function make() {
+  await skeleton();
   const plain = ownOn() ? null : C.rig(template, mesh, points), best = plain ? { c: plain, strain: C.strain(plain, mesh), lab: null, swapped: [] } : C.rigBest(template, mesh, own, choice), c = best.c, glb = C.writeGlb(src, c, { name: $('name').value.trim() || 'Character', source: from });
-  made = { glb, heightM: C.about(glb).heightM, source: from, raw: c, ...best, c: undefined }; await preview(); say(ownOn() ? `Done, on its own skeleton.${best.swapped.length ? ` Its ${words(best.swapped)} did not bend well, so the lab's rigging is used there.` : ''} Try a few moves. If a part looks wrong, change it under Parts.` : 'Done. Try a few moves. If a joint bends in the wrong place, drag its dot and make it again.');
+  const worst = plain ? C.PARTS.filter(p => best.strain[p] > C.TOO_FAR) : [];
+  made = { glb, heightM: C.about(glb).heightM, source: from, raw: c, ...best, c: undefined }; await preview(); say(ownOn() ? `Done, on its own skeleton.${best.swapped.length ? ` Its ${words(best.swapped)} did not bend well, so the lab's rigging is used there.` : ''} Try a few moves. If a part looks wrong, change it under Parts.` : worst.length ? `Made, but the ${words(worst)} stretch${worst.length > 1 || /s$/.test(worst[0]) ? '' : 'es'} too much. Check the ${spots(worst.flatMap(p => C.BLAME[p]))} on the left, then make it again.` : 'Done. Try a few moves. If a joint bends in the wrong place, drag its dot and make it again.');
 }
 $('make').onclick = () => busyWith('Fitting the skeleton…', make, 'Could not make it');
 let model = null, mixer = null, rest = null, yaw = .4;
@@ -231,10 +255,10 @@ async function mine() {
   }));
 }
 function refresh() {
-  for (const i of ['turn', 'tip', 'again']) $(i).disabled = busy || !src || ownOn(); $('make').disabled = busy || !src; $('own').disabled = busy; $('ownBar').hidden = !own; $('extras').hidden = !made; for (const i of ['file', 'wish', 'example', 'save', 'down', 'height']) $(i).disabled = busy;
+  for (const i of ['turn', 'tip', 'again']) $(i).disabled = busy || !src || ownOn(); $('make').disabled = busy || !src || !points || !!unsure.size; $('right').hidden = !unsure.size; $('right').disabled = busy; $('own').disabled = busy; $('ownBar').hidden = !own; $('extras').hidden = !made; for (const i of ['file', 'wish', 'example', 'save', 'down', 'height']) $(i).disabled = busy;
   $('fix').hidden = !src; $('empty').hidden = !!mesh; $('empty2').hidden = $('saveBar').hidden = !made; $('empty2').hidden = !!made; $('refCap').hidden = !mesh;
 }
 addEventListener('resize', () => { drawLeft(); right.dirty = true; });
 drawLeft(); refresh(); mine(); ready();
-window.__character = { get made() { return made; }, get points() { return points; }, get rest() { return rest; }, get own() { return own; }, get face() { return face; }, get faced() { return faced; }, get digits() { return digits; } };   // (for tests)
+window.__character = { get made() { return made; }, get points() { return points; }, get unsure() { return [...unsure]; }, get rest() { return rest; }, get own() { return own; }, get face() { return face; }, get faced() { return faced; }, get digits() { return digits; } };   // (for tests)
 </script></body></html>
